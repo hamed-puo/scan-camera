@@ -61,7 +61,9 @@ object WsDiscovery {
             var resent = false
             while (System.currentTimeMillis() < end) {
                 if (!resent && System.currentTimeMillis() > end - timeoutMs / 2) {
+                    // UDP is lossy and some recorders answer late: probe the silent hosts once more.
                     sendAll(group); resent = true
+                    unicastTargets.filter { it !in result }.forEach { ip -> runCatching { sendAll(InetAddress.getByName(ip)) } }
                 }
                 val pkt = DatagramPacket(buf, buf.size)
                 try {

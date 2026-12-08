@@ -4,14 +4,16 @@ import java.net.URI
 import java.time.Instant
 import java.time.ZoneOffset
 
-class OnvifAuthException(msg: String) : Exception(msg)
+/** [httpRejected]: the device's own HTTP Digest/Basic check refused the username/password. */
+class OnvifAuthException(msg: String, val httpRejected: Boolean = false) : Exception(msg)
 
 /**
  * Blocking ONVIF client (call from Dispatchers.IO).
  *
- * Auth: WS-Security UsernameToken (digest, clock-corrected using
- * GetSystemDateAndTime) first; HTTP Digest/Basic is answered automatically on
- * 401; if the device rejects WS-Security we retry once without it.
+ * Auth: WS-Security UsernameToken (clock-corrected using GetSystemDateAndTime) on every
+ * request; a 401 challenge is answered with HTTP Digest/Basic. If HTTP auth refuses the
+ * password we stop at once (Dahua & co. lock the account after a few failures); only a
+ * SOAP-level auth fault makes us toggle WS-Security, once per session.
  */
 class OnvifClient(
     /** The IP (or host) we actually reached the device on. */
@@ -27,8 +29,9 @@ class OnvifClient(
     var urls = ServiceUrls(deviceUrl, null, null, null, null)
         private set
 
-    private val http = AuthHttpClient(user, password, timeoutMs)
+    private val http = AuthHttpClient(user, password, timeoutMs).also { it.log = { m -> log("$host $m") } }
     private var useWsSecurity = true
+    private var wsToggled = false
 
     /** Devices often report XAddrs with a stale/other-interface IP: force the host we reached. */
     fun rewriteHost(url: String): String = runCatching {
@@ -42,9 +45,12 @@ class OnvifClient(
         try {
             return post(url, body, withWs)
         } catch (e: OnvifAuthException) {
-            if (!auth || user.isEmpty()) throw e
-            // Toggle WS-Security and retry once (some devices want only HTTP Digest, some only WS).
+            // HTTP Digest/Basic already refused the password: another try would only count towards a lockout.
+            if (!auth || user.isEmpty() || e.httpRejected || wsToggled) throw e
+            // Toggle WS-Security once (some devices want only HTTP Digest, some only WS).
+            wsToggled = true
             useWsSecurity = !withWs
+            log("$host auth fault, retrying with WS-Security=$useWsSecurity")
             return post(url, body, useWsSecurity)
         }
     }
@@ -55,12 +61,13 @@ class OnvifClient(
             url, "POST", env.toByteArray(Charsets.UTF_8),
             "application/soap+xml; charset=utf-8",
         )
-        if (res.code == 401 || res.code == 403) throw OnvifAuthException("Authentication failed (HTTP ${res.code})")
+        if (res.code == 401 || res.code == 403) throw OnvifAuthException("Authentication failed (HTTP ${res.code})", http.lastRejected)
         val text = res.text
         if (text.isBlank()) throw OnvifFault(null, "Empty response (HTTP ${res.code})")
         try {
             return Soap.parseResponse(text)
         } catch (f: OnvifFault) {
+            log("$host SOAP fault: ${f.code} ${f.reason}")
             if (f.isAuth) throw OnvifAuthException("Authentication failed: ${f.reason}")
             throw f
         } catch (e: Exception) {
@@ -268,5 +275,10 @@ class OnvifClient(
             "<tptz:Stop><tptz:ProfileToken>${e(profileToken)}</tptz:ProfileToken>" +
                 "<tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>true</tptz:Zoom></tptz:Stop>",
         )
+    }
+
+    companion object {
+        /** Diagnostic sink (set to logcat by the app). Never receives passwords. */
+        @Volatile var log: (String) -> Unit = {}
     }
 }

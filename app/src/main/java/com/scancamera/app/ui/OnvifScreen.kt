@@ -27,13 +27,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -63,55 +61,64 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private enum class OnvifTab(val title: Int) {
-    INFO(R.string.tab_info), LIVE(R.string.tab_live), VIDEO(R.string.tab_video),
-    IMAGE(R.string.tab_image), NETWORK(R.string.tab_network), SYSTEM(R.string.tab_system),
+/** One settings page of a logged-in camera. */
+enum class CameraSection(val title: Int, val desc: Int) {
+    IMAGE(R.string.tab_image, R.string.sec_image_desc),
+    VIDEO(R.string.tab_video, R.string.sec_video_desc),
+    STREAMS(R.string.sec_streams, R.string.sec_streams_desc),
+    NETWORK(R.string.tab_network, R.string.sec_network_desc),
+    USERS(R.string.users, R.string.sec_users_desc),
+    SYSTEM(R.string.sec_system, R.string.sec_system_desc),
+    INFO(R.string.device_information, R.string.sec_info_desc),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OnvifScreen(vm: AppViewModel, onBack: () -> Unit, onPlay: (url: String, ptzProfile: String?) -> Unit) {
+fun SectionScreen(vm: AppViewModel, section: CameraSection, onBack: () -> Unit, onPlay: (url: String, ptzProfile: String?) -> Unit) {
     val s by vm.onvif.collectAsState()
     val ui = s ?: return
-    var tabIdx by rememberSaveable { mutableStateOf(0) }
-    val tab = OnvifTab.entries[tabIdx]
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(ui.message) {
         ui.message?.let { snack.showSnackbar(it); vm.clearMessage() }
     }
-    LaunchedEffect(tab) {
-        when (tab) {
-            OnvifTab.NETWORK -> if (ui.interfaces == null) vm.loadNetwork()
-            OnvifTab.SYSTEM -> if (ui.users == null) vm.loadUsers()
+    LaunchedEffect(section) {
+        when (section) {
+            CameraSection.NETWORK -> if (ui.interfaces == null) vm.loadNetwork()
+            CameraSection.USERS -> if (ui.users == null) vm.loadUsers()
             else -> {}
         }
     }
-
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(listOfNotNull(ui.info?.manufacturer, ui.info?.model).joinToString(" ").ifEmpty { ui.ip }) },
-                navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
-            )
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(stringResource(section.title))
+                            Text(
+                                listOfNotNull(ui.info?.manufacturer, ui.info?.model, ui.ip).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+                )
+                if (ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
         },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad)) {
-            PrimaryScrollableTabRow(selectedTabIndex = tabIdx, edgePadding = 8.dp) {
-                OnvifTab.entries.forEachIndexed { i, t -> Tab(tabIdx == i, { tabIdx = i }, text = { Text(stringResource(t.title)) }) }
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
+            when (section) {
+                CameraSection.INFO -> InfoTab(ui)
+                CameraSection.STREAMS -> LiveTab(vm, ui, onPlay)
+                CameraSection.VIDEO -> VideoTab(vm, ui)
+                CameraSection.IMAGE -> ImageTab(vm, ui)
+                CameraSection.NETWORK -> NetworkTab(vm, ui)
+                CameraSection.USERS -> SystemTab(vm, ui, users = true)
+                CameraSection.SYSTEM -> SystemTab(vm, ui, users = false)
             }
-            if (ui.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                when (tab) {
-                    OnvifTab.INFO -> InfoTab(ui)
-                    OnvifTab.LIVE -> LiveTab(vm, ui, onPlay)
-                    OnvifTab.VIDEO -> VideoTab(vm, ui)
-                    OnvifTab.IMAGE -> ImageTab(vm, ui)
-                    OnvifTab.NETWORK -> NetworkTab(vm, ui)
-                    OnvifTab.SYSTEM -> SystemTab(vm, ui)
-                }
-                Gap(32)
-            }
+            Gap(32)
         }
     }
 }
@@ -350,13 +357,13 @@ private fun NetworkTab(vm: AppViewModel, ui: OnvifUi) {
 }
 
 @Composable
-private fun SystemTab(vm: AppViewModel, ui: OnvifUi) {
+private fun SystemTab(vm: AppViewModel, ui: OnvifUi, users: Boolean) {
     var confirmReboot by remember { mutableStateOf(false) }
     var pwUser by remember { mutableStateOf<OnvifUser?>(null) }
     var delUser by remember { mutableStateOf<String?>(null) }
     var addUser by remember { mutableStateOf(false) }
 
-    SectionCard(stringResource(R.string.date_time)) {
+    if (!users) SectionCard(stringResource(R.string.date_time)) {
         KV(stringResource(R.string.k_device_utc), ui.dateTime?.utcMillis?.let(::fmtUtc), mono = true)
         KV(stringResource(R.string.k_phone_utc), fmtUtc(System.currentTimeMillis()), mono = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -364,7 +371,7 @@ private fun SystemTab(vm: AppViewModel, ui: OnvifUi) {
             OutlinedButton({ vm.refreshTime() }) { Text(stringResource(R.string.refresh)) }
         }
     }
-    SectionCard(stringResource(R.string.users)) {
+    if (users) SectionCard(stringResource(R.string.users)) {
         ui.users?.forEach { u ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -377,7 +384,7 @@ private fun SystemTab(vm: AppViewModel, ui: OnvifUi) {
         } ?: Text(stringResource(R.string.loading))
         OutlinedButton({ addUser = true }) { Text(stringResource(R.string.add_user)) }
     }
-    SectionCard(stringResource(R.string.maintenance)) {
+    if (!users) SectionCard(stringResource(R.string.maintenance)) {
         Button({ confirmReboot = true }, enabled = ui.busy == null) { Text(stringResource(R.string.reboot_device)) }
     }
 

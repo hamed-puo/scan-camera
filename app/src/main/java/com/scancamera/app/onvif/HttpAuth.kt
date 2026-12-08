@@ -77,7 +77,10 @@ object HttpAuth {
         return buildString {
             append("Digest username=\"").append(user.replace("\"", "\\\"")).append("\", realm=\"").append(realm)
             append("\", nonce=\"").append(nonce).append("\", uri=\"").append(uri)
-            append("\", algorithm=").append(alg).append(", response=\"").append(response).append('"')
+            append('"')
+            // Mirror the challenge: some older firmwares reject an algorithm they did not announce.
+            ch.params["algorithm"]?.let { append(", algorithm=").append(it) }
+            append(", response=\"").append(response).append('"')
             if (qop != null) append(", qop=").append(qop).append(", nc=").append(ncs).append(", cnonce=\"").append(cnonce).append('"')
             ch.params["opaque"]?.let { append(", opaque=\"").append(it).append('"') }
         }
@@ -112,23 +115,43 @@ class AuthHttpClient(
         } else HttpAuth.basic(user, pass)
     }
 
+    /** True when the last request sent HTTP credentials and the device still answered 401. */
+    var lastRejected = false
+        private set
+
+    /**
+     * Sends credentials at most once per request with a fresh challenge: devices such as Dahua
+     * lock the account after a few failures, so a rejected password is never retried. A cached
+     * challenge (whose nonce may have expired) gets one retry with the new challenge.
+     */
     fun request(
         url: String, method: String = "GET", body: ByteArray? = null,
         contentType: String? = null, extraHeaders: Map<String, String> = emptyMap(),
     ): HttpResult {
         val u = URL(url)
-        var res = once(u, method, body, contentType, extraHeaders, authHeader(method, u))
+        val cached = authHeader(method, u)
+        var res = once(u, method, body, contentType, extraHeaders, cached)
+        var sent = cached != null
         if (res.code == 401 && user.isNotEmpty()) {
             val chs = HttpAuth.parseChallenges(res.headers.entries.filter { it.key.equals("WWW-Authenticate", true) }.flatMap { it.value })
             val ch = chs.firstOrNull()
             if (ch != null) {
                 challenge = ch
                 nc = 0
-                res = once(u, method, body, contentType, extraHeaders, authHeader(method, u))
+                if (cached == null || ch.params["stale"].equals("true", true) || ch.params["nonce"] != lastNonce) {
+                    res = once(u, method, body, contentType, extraHeaders, authHeader(method, u))
+                    sent = true
+                }
             }
         }
+        lastNonce = challenge?.params?.get("nonce")
+        lastRejected = res.code == 401 && sent
+        log("HTTP $method ${u.path} -> ${res.code}" + (challenge?.let { " (${it.scheme} auth)" } ?: ""))
         return res
     }
+
+    private var lastNonce: String? = null
+    var log: (String) -> Unit = {}
 
     private fun once(
         u: URL, method: String, body: ByteArray?, contentType: String?,

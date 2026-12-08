@@ -69,7 +69,9 @@ object RtspTemplates {
     }
 
     /** Same URL with the password masked, for display. */
-    fun masked(url: String): String = Regex("(rtsp://[^:/@]+:)[^@]*@").replace(url) { it.groupValues[1] + "••••@" }
+    /** Hides passwords both in the userinfo and in path/query forms such as XMEye's `password=…`. */
+    fun masked(url: String): String = Regex("(rtsp://[^:/@]+:)[^@/]*@").replace(url) { it.groupValues[1] + "••••@" }
+        .replace(Regex("((?:password|passwd|pwd|pass)=)[^&_?/]*", RegexOption.IGNORE_CASE)) { it.groupValues[1] + "••••" }
 
     fun hostOf(url: String): String? = runCatching { URI(url).host }.getOrNull()
 }

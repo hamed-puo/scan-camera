@@ -18,6 +18,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,13 +31,14 @@ import com.scancamera.app.data.AppLocale
 import com.scancamera.app.ui.AppViewModel
 import com.scancamera.app.ui.DeviceScreen
 import com.scancamera.app.ui.HomeScreen
-import com.scancamera.app.ui.OnvifScreen
+import com.scancamera.app.ui.CameraSection
+import com.scancamera.app.ui.SectionScreen
 import com.scancamera.app.ui.PlayerScreen
 
 sealed interface Screen {
     data object Home : Screen
     data class Device(val ip: String) : Screen
-    data object Onvif : Screen
+    data class Section(val section: CameraSection) : Screen
     data class Player(val url: String, val ptzProfile: String?) : Screen
 }
 
@@ -60,7 +62,7 @@ class MainActivity : ComponentActivity() {
                 fun push(s: Screen) { stack.add(s) }
                 fun pop() {
                     val top = stack.removeAt(stack.lastIndex)
-                    if (top is Screen.Onvif) vm.disconnectOnvif()
+                    if (top is Screen.Device) vm.disconnectOnvif()
                 }
 
                 var hasLoc by remember { mutableStateOf(hasLocation()) }
@@ -71,6 +73,8 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) { if (!hasLoc) ask() }
 
                 BackHandler(enabled = stack.size > 1) { pop() }
+                val netInfo by vm.net.collectAsState()
+                androidx.compose.runtime.CompositionLocalProvider(com.scancamera.app.ui.LocalNet provides netInfo) {
                 when (val s = stack.last()) {
                     Screen.Home -> HomeScreen(
                         vm, hasLoc, ask,
@@ -81,11 +85,12 @@ class MainActivity : ComponentActivity() {
                     )
                     is Screen.Device -> DeviceScreen(
                         vm, s.ip, onBack = ::pop,
-                        onOnvifConnected = { push(Screen.Onvif) },
-                        onPlay = { push(Screen.Player(it, null)) },
+                        onOpenSection = { push(Screen.Section(it)) },
+                        onPlay = { url, ptz -> push(Screen.Player(url, ptz)) },
                     )
-                    Screen.Onvif -> OnvifScreen(vm, onBack = ::pop, onPlay = { url, ptz -> push(Screen.Player(url, ptz)) })
+                    is Screen.Section -> SectionScreen(vm, s.section, onBack = ::pop, onPlay = { url, ptz -> push(Screen.Player(url, ptz)) })
                     is Screen.Player -> PlayerScreen(vm, s.url, s.ptzProfile, onBack = ::pop)
+                }
                 }
             }
         }

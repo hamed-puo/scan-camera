@@ -57,9 +57,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
-import androidx.media3.ui.PlayerView
+import android.view.TextureView
 import com.scancamera.app.R
 import com.scancamera.app.rtsp.RtspTemplates
 
@@ -99,8 +101,14 @@ fun RtspLiveView(
     onVideoSize: (VideoSize) -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    val player = remember(url, tcp) {
-        ExoPlayer.Builder(ctx).build().apply {
+    // Some phone hardware decoders (e.g. Exynos HEVC) reject odd camera sub-stream sizes;
+    // on a decoder failure the player is rebuilt preferring the software decoders.
+    var softwareDecoder by remember(url) { mutableStateOf(false) }
+    val player = remember(url, tcp, softwareDecoder) {
+        val renderers = DefaultRenderersFactory(ctx)
+            .setEnableDecoderFallback(true)
+            .setMediaCodecSelector(if (softwareDecoder) SoftwareFirstSelector else MediaCodecSelector.DEFAULT)
+        ExoPlayer.Builder(ctx, renderers).build().apply {
             setMediaSource(
                 RtspMediaSource.Factory()
                     .setForceUseRtpTcp(tcp)
@@ -120,6 +128,10 @@ fun RtspLiveView(
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    if (!softwareDecoder && error.errorCode in DECODER_ERRORS) {
+                        softwareDecoder = true
+                        return
+                    }
                     val cause = generateSequence(error as Throwable) { it.cause }.mapNotNull { it.message }.lastOrNull()
                     val auth = error.message?.contains("401") == true || cause?.contains("401") == true
                     onStatus(LiveStatus.Error(error.errorCodeName, cause, auth))
@@ -130,20 +142,47 @@ fun RtspLiveView(
             prepare()
         }
     }
+    var aspect by remember(player) { mutableStateOf(16f / 9f) }
     DisposableEffect(player) {
         onStatus(LiveStatus.Connecting)
-        onDispose { player.release() }
+        val l = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                }
+            }
+        }
+        player.addListener(l)
+        onDispose {
+            player.removeListener(l)
+            player.clearVideoSurface()
+            player.release()
+        }
     }
-    // Video is never mirrored, even in RTL layouts.
+    // A TextureView owned by Compose: unlike PlayerView's SurfaceView it survives scrolling and
+    // recomposition without handing a dead surface to the decoder. Video is never mirrored in RTL.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Box(modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
+        Box(modifier.fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
             AndroidView(
-                factory = { PlayerView(it).apply { useController = false } },
-                update = { it.player = player },
-                modifier = Modifier.fillMaxSize(),
+                factory = { TextureView(it) },
+                update = { player.setVideoTextureView(it) },
+                modifier = Modifier.fillMaxWidth().aspectRatio(aspect.coerceIn(0.5f, 3f)),
             )
         }
     }
+}
+
+private val DECODER_ERRORS = setOf(
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
+)
+
+/** Same decoders as the default selector, software ones first. */
+@OptIn(UnstableApi::class)
+private val SoftwareFirstSelector = MediaCodecSelector { mime, secure, tunneling ->
+    MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling).sortedBy { !it.softwareOnly }
 }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)

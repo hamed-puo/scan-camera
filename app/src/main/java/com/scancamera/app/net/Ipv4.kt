@@ -23,6 +23,9 @@ object Ipv4 {
 
     fun prefixToMask(prefix: Int): String = toString(maskOf(prefix))
 
+    fun broadcastAddress(ip: String, prefix: Int): String =
+        toString((toLong(ip) and maskOf(prefix)) or (maskOf(prefix).inv() and 0xFFFFFFFFL))
+
     fun networkAddress(ip: String, prefix: Int): String = toString(toLong(ip) and maskOf(prefix))
 
     fun sameSubnet(a: String, b: String, prefix: Int): Boolean =

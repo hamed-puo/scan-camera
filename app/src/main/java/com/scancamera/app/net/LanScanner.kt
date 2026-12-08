@@ -30,16 +30,30 @@ data class LanDevice(
     val kind: DeviceKind = DeviceKind.UNKNOWN,
     val isSelf: Boolean = false,
     val isGateway: Boolean = false,
+    /** Answer to a brand discovery protocol (SADP / DHIP / XM): MAC, model, serial, its own netmask. */
+    val vendor: VendorInfo? = null,
 ) {
+    val mac get() = vendor?.mac
     val isCameraLike get() = kind == DeviceKind.CAMERA || kind == DeviceKind.NVR
     val onvifName get() = onvif.firstNotNullOfOrNull { it.name }
     val onvifHardware get() = onvif.firstNotNullOfOrNull { it.hardware }
     val onvifXAddr get() = onvif.firstNotNullOfOrNull { WsDiscovery.bestXAddr(it) }
     val webPort get() = http.firstOrNull()?.port ?: listOf(80, 8080, 81, 88).firstOrNull { it in openPorts }
 
+    /** Combines a fresh (possibly partial) scan result with what an earlier scan already knew. */
+    fun mergedWith(old: LanDevice?): LanDevice = if (old == null) this else copy(
+        hostname = hostname ?: old.hostname,
+        openPorts = openPorts + old.openPorts,
+        http = http.ifEmpty { old.http },
+        rtsp = rtsp ?: old.rtsp,
+        onvif = onvif.ifEmpty { old.onvif },
+        vendor = vendor ?: old.vendor,
+    ).reclassify()
+
     fun reclassify(): LanDevice {
-        val b = BrandGuess.brand(onvif, http, rtsp, openPorts, hostname)
-        return copy(brand = b, kind = BrandGuess.kind(isSelf, isGateway, onvif, http, rtsp, openPorts, b))
+        val b = vendor?.brand ?: BrandGuess.brand(onvif, http, rtsp, openPorts, hostname)
+        val k = BrandGuess.kind(isSelf, isGateway, onvif, http, rtsp, openPorts, b, vendor?.model)
+        return copy(brand = b, kind = k)
     }
 }
 
@@ -60,7 +74,10 @@ class LanScanner(
     private val connectTimeoutMs: Int = 450,
     private val parallelism: Int = 160,
 ) {
-    suspend fun scan(hosts: List<String>, selfIp: String?, gateway: String?, emit: suspend (ScanEvent) -> Unit) =
+    suspend fun scan(
+        hosts: List<String>, selfIp: String?, gateway: String?, broadcast: String?,
+        emit: suspend (ScanEvent) -> Unit,
+    ) =
         withContext(Dispatchers.IO) {
             val devices = LinkedHashMap<String, LanDevice>()
             suspend fun put(d: LanDevice) {
@@ -103,8 +120,15 @@ class LanScanner(
             coroutineScope {
                 found.map { (ip, open) ->
                     async {
-                        Ports.SCAN.filter { it !in Ports.QUICK }.map { port ->
-                            async { sem.withPermit { if (probe(ip, port) == PortState.OPEN) open += port } }
+                        // Re-check the quick ports too, and retry timeouts once: busy DVRs drop some SYNs.
+                        Ports.SCAN.filter { it !in open }.map { port ->
+                            async {
+                                sem.withPermit {
+                                    var st = probe(ip, port)
+                                    if (st == PortState.FILTERED) st = probe(ip, port, connectTimeoutMs * 2)
+                                    if (st == PortState.OPEN) open += port
+                                }
+                            }
                         }.awaitAll()
                         val cur = synchronized(devices) { devices[ip] } ?: LanDevice(ip, isGateway = ip == gateway)
                         put(cur.copy(openPorts = open.toSet()))
@@ -115,7 +139,17 @@ class LanScanner(
             // ---- Phase 2: ONVIF WS-Discovery ----
             emit(ScanEvent.Phase(ScanPhase.ONVIF))
             val alive = synchronized(devices) { devices.keys.filter { it != selfIp } }
-            val matches = runCatching { WsDiscovery.discover(alive) }.getOrDefault(emptyMap())
+            // Brand protocols run alongside: they also find devices whose IP is in another range.
+            val (matches, vendors) = coroutineScope {
+                val ws = async { runCatching { WsDiscovery.discover(alive) }.getOrDefault(emptyMap()) }
+                val vd = async { runCatching { VendorDiscovery.discover(listOfNotNull(broadcast)) }.getOrDefault(emptyMap()) }
+                ws.await() to vd.await()
+            }
+            for ((ip, v) in vendors) {
+                if (ip == selfIp) continue
+                val cur = synchronized(devices) { devices[ip] } ?: LanDevice(ip, isGateway = ip == gateway)
+                put(cur.copy(vendor = v))
+            }
             for ((ip, m) in matches) {
                 if (ip == selfIp) continue
                 val cur = synchronized(devices) { devices[ip] } ?: LanDevice(ip, isGateway = ip == gateway)
@@ -124,7 +158,9 @@ class LanScanner(
 
             // ---- Phase 3: fingerprint ----
             emit(ScanEvent.Phase(ScanPhase.IDENTIFY))
-            val targets = synchronized(devices) { devices.values.filter { !it.isSelf }.toList() }
+            // Only addresses in our own subnet: TCP to another range would just time out.
+            val inRange = hosts.toHashSet()
+            val targets = synchronized(devices) { devices.values.filter { !it.isSelf && it.ip in inRange }.toList() }
             coroutineScope {
                 targets.map { d ->
                     async {
@@ -143,8 +179,8 @@ class LanScanner(
 
     private enum class PortState { OPEN, CLOSED, FILTERED }
 
-    private fun probe(ip: String, port: Int): PortState = try {
-        Socket().use { it.connect(InetSocketAddress(ip, port), connectTimeoutMs) }
+    private fun probe(ip: String, port: Int, timeoutMs: Int = connectTimeoutMs): PortState = try {
+        Socket().use { it.connect(InetSocketAddress(ip, port), timeoutMs) }
         PortState.OPEN
     } catch (e: ConnectException) {
         // ECONNREFUSED = host answered with RST, so it is alive. EHOSTUNREACH etc. = nothing there.

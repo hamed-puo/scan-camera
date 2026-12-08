@@ -27,6 +27,7 @@ data class WifiNetworkInfo(
     val hasInternet: Boolean,
 ) {
     val subnetMask get() = prefix?.let { Ipv4.prefixToMask(it) }
+    val broadcast get() = if (ip != null && prefix != null) Ipv4.broadcastAddress(ip, prefix) else null
     val networkAddress get() = if (ip != null && prefix != null) "${Ipv4.networkAddress(ip, prefix)}/$prefix" else null
     val band get() = frequencyMhz?.let { if (it >= 5925) "6 GHz" else if (it >= 4900) "5 GHz" else "2.4 GHz" }
     val channel: Int?

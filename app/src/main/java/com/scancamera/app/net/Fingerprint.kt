@@ -97,6 +97,9 @@ object Banner {
 
 /** Heuristic brand + device-kind detection from everything we learned. Pure. */
 object BrandGuess {
+    /** Brands set by a vendor discovery protocol: only cameras, DVRs and NVRs speak those. */
+    private val VENDOR_BRANDS = setOf("Hikvision (or OEM)", "Dahua (or OEM)")
+
 
     private val brands = listOf(
         "Hikvision" to listOf("hikvision", "hik-connect", "app-webs", "dnvrs-webs", "hikvision-webs", "ds-2c", "ds-7", "ds-9", "ivms"),
@@ -125,6 +128,8 @@ object BrandGuess {
         "Swann" to listOf("swann"),
         "Lorex" to listOf("lorex"),
         "Xiaomi" to listOf("xiaomi", "mijia"),
+        "Brighton (QR Cloud)" to listOf("brighton", "qrcloud", "qr cloud", "qr-cloud"),
+        "TSI" to listOf("tsi-", "tsi ipc", "tsi nvr", "tsi dvr"),
     )
 
     /** Brands that only make cameras/recorders, so a match alone is camera evidence. */
@@ -155,13 +160,13 @@ object BrandGuess {
 
     fun kind(
         isSelf: Boolean, isGateway: Boolean, onvif: List<ProbeMatch>, http: List<HttpBanner>,
-        rtsp: RtspBanner?, ports: Set<Int>, brand: String?,
+        rtsp: RtspBanner?, ports: Set<Int>, brand: String?, vendorModel: String? = null,
     ): DeviceKind {
         if (isSelf) return DeviceKind.THIS_PHONE
         if (isGateway) return DeviceKind.ROUTER
         val text = (onvif.flatMap { it.scopes + listOfNotNull(it.hardware, it.name) } +
-            http.flatMap { listOfNotNull(it.title, it.server, it.realm) }).joinToString(" ").lowercase()
-        val cameraEvidence = onvif.isNotEmpty() || rtsp != null || ports.any { it in Ports.RTSP_PORTS } ||
+            http.flatMap { listOfNotNull(it.title, it.server, it.realm) } + listOfNotNull(vendorModel)).joinToString(" ").lowercase()
+        val cameraEvidence = vendorModel != null || brand?.let { b -> VENDOR_BRANDS.any { b == it } } == true || onvif.isNotEmpty() || rtsp != null || ports.any { it in Ports.RTSP_PORTS } ||
             ports.any { it in setOf(8000, 37777, 34567, 6036, 8899, 2020) } || (brand != null && cameraOnly.any { brand.startsWith(it) })
         if (cameraEvidence) {
             val nvr = listOf("nvr", "dvr", "xvr", "hvr", "networkvideorecorder", "recorder", "ds-7", "ds-9").any { text.contains(it) }

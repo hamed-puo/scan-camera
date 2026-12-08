@@ -87,7 +87,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var scanJob: Job? = null
     private var client: OnvifClient? = null
-    private var login: SavedLogin? = null
+    var login: SavedLogin? = null
+        private set
     private val ctx: Context get() = getApplication()
 
     /**
@@ -101,6 +102,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        OnvifClient.log = { android.util.Log.d("Onvif", it) }
+        com.scancamera.app.net.VendorDiscovery.log = { android.util.Log.d("VendorDisc", it) }
         refreshNetwork()
         runCatching {
             ctx.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
@@ -127,16 +130,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ip = n.ip ?: return
         val hosts = Ipv4.hostsToScan(ip, n.prefix ?: 24)
         scanJob?.cancel()
-        scan.value = ScanUi(running = true, phase = ScanPhase.STARTING, total = hosts.size)
+        // Keep what the last scan found on this subnet, so a rescan never makes devices vanish or lose details.
+        val keep = scan.value.devices.filter { (k, d) -> Ipv4.sameSubnet(k, ip, n.prefix ?: 24) || d.vendor != null }
+        scan.value = ScanUi(running = true, phase = ScanPhase.STARTING, total = hosts.size, devices = keep)
         scanJob = viewModelScope.launch {
             val wm = ctx.applicationContext.getSystemService(WifiManager::class.java)
             val lock = wm.createMulticastLock("onvif-discovery").apply { setReferenceCounted(false); acquire() }
             try {
-                LanScanner().scan(hosts, ip, n.gateway) { ev ->
+                LanScanner().scan(hosts, ip, n.gateway, n.broadcast) { ev ->
                     when (ev) {
                         is ScanEvent.Phase -> scan.update { it.copy(phase = ev.phase, phaseCount = ev.count) }
                         is ScanEvent.Progress -> scan.update { it.copy(done = ev.done, total = ev.total) }
-                        is ScanEvent.Update -> scan.update { it.copy(devices = it.devices + (ev.device.ip to ev.device)) }
+                        is ScanEvent.Update -> scan.update {
+                            it.copy(devices = it.devices + (ev.device.ip to ev.device.mergedWith(it.devices[ev.device.ip])))
+                        }
                     }
                 }
             } finally {
@@ -212,7 +219,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 onvif.value = OnvifUi(ip, connected = true, info = info, dateTime = dt, urls = urls, profiles = profiles)
             } catch (e: Exception) {
                 val msg = when (e) {
-                    is OnvifAuthException -> str(R.string.err_auth, e.message ?: "")
+                    is OnvifAuthException ->
+                        if (e.httpRejected) str(R.string.err_auth_locked, ip) else str(R.string.err_auth, e.message ?: "")
                     is java.net.ConnectException, is java.net.SocketTimeoutException -> str(R.string.err_unreachable, url)
                     else -> e.message ?: e.javaClass.simpleName
                 }

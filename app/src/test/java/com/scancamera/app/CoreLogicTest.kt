@@ -4,6 +4,7 @@ import com.scancamera.app.net.Banner
 import com.scancamera.app.net.BrandGuess
 import com.scancamera.app.net.DeviceKind
 import com.scancamera.app.net.Ipv4
+import com.scancamera.app.net.LanDevice
 import com.scancamera.app.onvif.HttpAuth
 import com.scancamera.app.onvif.OnvifFault
 import com.scancamera.app.onvif.OnvifParsers
@@ -163,6 +164,10 @@ class RtspAndBannerTest {
         // Existing credentials are replaced.
         assertEquals("rtsp://a:b@h/x", RtspTemplates.withCredentials("rtsp://old:old@h/x", "a", "b"))
         assertEquals("rtsp://admin:••••@h/x", RtspTemplates.masked("rtsp://admin:secret@h/x"))
+        assertEquals(
+            "rtsp://h:554/user=admin_password=••••_channel=1&stream=0.sdp?pwd=••••",
+            RtspTemplates.masked("rtsp://h:554/user=admin_password=s3cret_channel=1&stream=0.sdp?pwd=x"),
+        )
     }
 
     @Test fun brandTemplatesFirst() {
@@ -185,5 +190,32 @@ class RtspAndBannerTest {
         assertEquals(DeviceKind.ROUTER, BrandGuess.kind(false, true, emptyList(), emptyList(), null, setOf(80, 53), null))
         // A TP-Link router shouldn't become a camera just from its brand.
         assertEquals(DeviceKind.UNKNOWN, BrandGuess.kind(false, false, emptyList(), emptyList(), null, setOf(80), "TP-Link"))
+    }
+
+    @Test
+    fun digestMatchesRfc2617Example() {
+        val ch = HttpAuth.parseChallenge(
+            "Digest realm=\"testrealm@host.com\", qop=\"auth,auth-int\", nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", opaque=\"5ccc069c403ebaf9f0171e9517f40e41\"",
+        )!!
+        val h = HttpAuth.digest(ch, "Mufasa", "Circle Of Life", "GET", "/dir/index.html", 1, "0a4f113b")
+        assertTrue(h, h.contains("response=\"6629fae49393a05397450978507c4ef1\""))
+        assertTrue(h, h.contains("qop=auth, nc=00000001"))
+        assertTrue(h, !h.contains("algorithm="))
+    }
+
+    @Test
+    fun broadcastAddress() {
+        assertEquals("192.168.1.255", Ipv4.broadcastAddress("192.168.1.7", 24))
+        assertEquals("10.0.3.255", Ipv4.broadcastAddress("10.0.1.9", 22))
+    }
+
+    @Test
+    fun rescanMergeKeepsEarlierFacts() {
+        val old = LanDevice("192.168.1.108", openPorts = setOf(554, 37777)).reclassify()
+        val partial = LanDevice("192.168.1.108", openPorts = setOf(80)).reclassify()
+        val m = partial.mergedWith(old)
+        assertEquals(setOf(80, 554, 37777), m.openPorts)
+        assertEquals("Dahua (or OEM)", m.brand)
+        assertTrue(m.isCameraLike)
     }
 }
