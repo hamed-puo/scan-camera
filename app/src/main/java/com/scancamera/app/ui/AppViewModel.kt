@@ -5,6 +5,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +18,8 @@ import com.scancamera.app.net.Ipv4
 import com.scancamera.app.net.LanDevice
 import com.scancamera.app.net.LanScanner
 import com.scancamera.app.net.ScanEvent
+import com.scancamera.app.net.ScanPhase
+import com.scancamera.app.R
 import com.scancamera.app.net.WifiInfoReader
 import com.scancamera.app.net.WifiNetworkInfo
 import com.scancamera.app.onvif.DateTimeInfo
@@ -41,7 +47,8 @@ import kotlinx.coroutines.withContext
 
 data class ScanUi(
     val running: Boolean = false,
-    val phase: String? = null,
+    val phase: ScanPhase? = null,
+    val phaseCount: Int = 0,
     val done: Int = 0,
     val total: Int = 0,
     val devices: Map<String, LanDevice> = emptyMap(),
@@ -83,7 +90,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var login: SavedLogin? = null
     private val ctx: Context get() = getApplication()
 
-    init { refreshNetwork() }
+    /**
+     * Wi-Fi reconnects (roaming, DHCP renew, toggling) create a new Network object; a process
+     * still bound to the old one fails every socket with ENONET. Re-bind whenever Wi-Fi changes.
+     */
+    private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = refreshNetwork()
+        override fun onLost(network: Network) = refreshNetwork()
+        override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = refreshNetwork()
+    }
+
+    init {
+        refreshNetwork()
+        runCatching {
+            ctx.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
+                NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiCallback,
+            )
+        }
+    }
+
+    override fun onCleared() {
+        runCatching { ctx.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(wifiCallback) }
+    }
 
     fun refreshNetwork() {
         val info = WifiInfoReader.read(ctx)
@@ -99,28 +127,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ip = n.ip ?: return
         val hosts = Ipv4.hostsToScan(ip, n.prefix ?: 24)
         scanJob?.cancel()
-        scan.value = ScanUi(running = true, phase = "Starting…", total = hosts.size)
+        scan.value = ScanUi(running = true, phase = ScanPhase.STARTING, total = hosts.size)
         scanJob = viewModelScope.launch {
             val wm = ctx.applicationContext.getSystemService(WifiManager::class.java)
             val lock = wm.createMulticastLock("onvif-discovery").apply { setReferenceCounted(false); acquire() }
             try {
                 LanScanner().scan(hosts, ip, n.gateway) { ev ->
                     when (ev) {
-                        is ScanEvent.Phase -> scan.update { it.copy(phase = ev.text) }
+                        is ScanEvent.Phase -> scan.update { it.copy(phase = ev.phase, phaseCount = ev.count) }
                         is ScanEvent.Progress -> scan.update { it.copy(done = ev.done, total = ev.total) }
                         is ScanEvent.Update -> scan.update { it.copy(devices = it.devices + (ev.device.ip to ev.device)) }
                     }
                 }
             } finally {
                 runCatching { lock.release() }
-                scan.update { it.copy(running = false, phase = if (it.phase == "Done") null else it.phase) }
+                scan.update { it.copy(running = false, phase = if (it.phase == ScanPhase.DONE) null else it.phase) }
             }
         }
     }
 
     fun stopScan() {
         scanJob?.cancel()
-        scan.update { it.copy(running = false, phase = "Stopped") }
+        scan.update { it.copy(running = false, phase = ScanPhase.STOPPED) }
     }
 
     fun device(ip: String): LanDevice? = scan.value.devices[ip]
@@ -131,31 +159,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         device(ip)?.onvifXAddr ?: creds.get(ip)?.onvifUrl ?: run {
             // Without WS-Discovery, guess from open ports (ONVIF usually lives on the web port).
             val open = device(ip)?.openPorts.orEmpty()
-            val port = listOf(80, 8899, 2020, 8080, 8000, 5000).firstOrNull { it in open } ?: 80
+            val port = onvifPortCandidates(open).firstOrNull() ?: 80
             "http://$ip${if (port == 80) "" else ":$port"}/onvif/device_service"
         }
 
+    /** Likely ONVIF ports, best first. XMEye/Xiongmai serve ONVIF on 8899 while 80 is their web UI. */
+    private fun onvifPortCandidates(open: Set<Int>): List<Int> {
+        val order = if (34567 in open || 8899 in open) listOf(8899, 80, 2020, 8080, 8000, 5000, 8081)
+        else listOf(80, 8899, 2020, 8080, 8000, 5000, 8081)
+        return order.filter { it in open }
+    }
+
+    /**
+     * If the given URL doesn't speak ONVIF (wrong port, 404, not SOAP), probe the device's other
+     * open ports with the unauthenticated GetSystemDateAndTime and return the first that answers.
+     */
+    private fun findWorkingOnvifUrl(ip: String, tried: String): String? {
+        val path = runCatching { java.net.URI(tried).path }.getOrNull()?.takeIf { it.length > 1 } ?: "/onvif/device_service"
+        val triedPort = runCatching { java.net.URI(tried).port.let { if (it == -1) 80 else it } }.getOrDefault(80)
+        val open = device(ip)?.openPorts.orEmpty().ifEmpty { setOf(80, 8899, 2020, 8080, 8000) }
+        for (port in onvifPortCandidates(open) - triedPort) {
+            val url = "http://$ip${if (port == 80) "" else ":$port"}$path"
+            val ok = runCatching { OnvifClient(ip, url, "", "", timeoutMs = 3000).getSystemDateAndTime() }.isSuccess
+            if (ok) return url
+        }
+        return null
+    }
+
     fun connectOnvif(ip: String, user: String, pass: String, url: String, remember: Boolean) {
-        val c = OnvifClient(ip, url.trim(), user.trim(), pass)
+        refreshNetwork()
         onvif.value = OnvifUi(ip, connecting = true)
         viewModelScope.launch {
+            var c = OnvifClient(ip, url.trim(), user.trim(), pass)
             try {
                 val (dt, info, urls, profiles) = withContext(Dispatchers.IO) {
-                    val dt = runCatching { c.getSystemDateAndTime() }.getOrNull()
+                    var dt = runCatching { c.getSystemDateAndTime() }.getOrNull()
+                    if (dt == null) {
+                        // Unauthenticated time query failed outright: probably not the ONVIF port.
+                        findWorkingOnvifUrl(ip, c.deviceUrl)?.let { found ->
+                            c = OnvifClient(ip, found, user.trim(), pass)
+                            dt = runCatching { c.getSystemDateAndTime() }.getOrNull()
+                        }
+                    }
                     val info = c.getDeviceInformation()
                     val urls = c.loadServiceUrls()
                     val profiles = runCatching { c.getProfiles() }.getOrDefault(emptyList())
                     Quad(dt, info, urls, profiles)
                 }
                 client = c
-                login = SavedLogin(user.trim(), pass, url.trim())
+                login = SavedLogin(user.trim(), pass, c.deviceUrl)
                 if (remember) creds.save(ip, login!!) else creds.forget(ip)
                 onvif.value = OnvifUi(ip, connected = true, info = info, dateTime = dt, urls = urls, profiles = profiles)
             } catch (e: Exception) {
                 val msg = when (e) {
-                    is OnvifAuthException -> "Wrong username/password, or this user has no ONVIF rights. (${e.message})"
-                    is java.net.ConnectException, is java.net.SocketTimeoutException ->
-                        "Cannot reach ONVIF service at $url. Is ONVIF enabled on the device? Try port 80, 8000, 8080, 2020 or 8899."
+                    is OnvifAuthException -> str(R.string.err_auth, e.message ?: "")
+                    is java.net.ConnectException, is java.net.SocketTimeoutException -> str(R.string.err_unreachable, url)
                     else -> e.message ?: e.javaClass.simpleName
                 }
                 onvif.value = OnvifUi(ip, error = msg)
@@ -168,15 +226,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onvif.value = null
     }
 
-    private fun op(label: String, success: String? = null, block: suspend (OnvifClient) -> Unit) {
+    private fun str(id: Int, vararg args: Any): String = ctx.getString(id, *args)
+
+    private fun op(labelId: Int, success: String? = null, quiet: Boolean = false, block: suspend (OnvifClient) -> Unit) {
+        val label = str(labelId)
         val c = client ?: return
-        onvif.update { it?.copy(busy = label, message = null) }
+        if (!quiet) onvif.update { it?.copy(busy = label, message = null) }
         viewModelScope.launch {
             val r = runCatching { withContext(Dispatchers.IO) { block(c) } }
             onvif.update {
                 it?.copy(
-                    busy = null,
-                    message = r.exceptionOrNull()?.let { e -> "$label failed: ${e.message ?: e.javaClass.simpleName}" } ?: success,
+                    busy = if (quiet) it.busy else null,
+                    message = r.exceptionOrNull()?.let { e -> str(R.string.op_failed, label, e.message ?: e.javaClass.simpleName) } ?: success,
                 )
             }
         }
@@ -184,7 +245,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearMessage() = onvif.update { it?.copy(message = null) }
 
-    fun loadNetwork() = op("Loading network settings") { c ->
+    fun loadNetwork() = op(R.string.op_load_network) { c ->
         val ifs = runCatching { c.getNetworkInterfaces() }.getOrNull()
         val host = runCatching { c.getHostname() }.getOrNull()
         val dns = runCatching { c.getDns() }.getOrNull()
@@ -194,42 +255,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         onvif.update { it?.copy(interfaces = ifs, hostname = host, dns = dns, ntp = ntp, gateway = gw, protocols = pr) }
     }
 
-    fun loadUsers() = op("Loading users") { c -> val u = c.getUsers(); onvif.update { it?.copy(users = u) } }
+    fun loadUsers() = op(R.string.op_load_users) { c -> val u = c.getUsers(); onvif.update { it?.copy(users = u) } }
 
-    fun refreshTime() = op("Reading time") { c -> val d = c.getSystemDateAndTime(); onvif.update { it?.copy(dateTime = d) } }
+    fun refreshTime() = op(R.string.op_read_time) { c -> val d = c.getSystemDateAndTime(); onvif.update { it?.copy(dateTime = d) } }
 
-    fun setHostname(name: String) = op("Set hostname", "Hostname saved") { c ->
+    fun setHostname(name: String) = op(R.string.op_set_hostname, str(R.string.ok_hostname)) { c ->
         c.setHostname(name); val h = c.getHostname(); onvif.update { it?.copy(hostname = h) }
     }
 
-    fun setNtp(server: String) = op("Set NTP", "NTP server saved") { c ->
+    fun setNtp(server: String) = op(R.string.op_set_ntp, str(R.string.ok_ntp)) { c ->
         c.setNtp(server); val n = c.getNtp(); onvif.update { it?.copy(ntp = n) }
     }
 
-    fun syncTime() = op("Sync time", "Device clock set to phone time (UTC)") { c ->
+    fun syncTime() = op(R.string.op_sync_time, str(R.string.ok_sync_time)) { c ->
         c.syncTimeWithPhone(onvif.value?.dateTime?.timeZone)
         val d = c.getSystemDateAndTime(); onvif.update { it?.copy(dateTime = d) }
     }
 
-    fun reboot() = op("Reboot", "Reboot command sent") { c -> c.reboot() }
+    fun reboot() = op(R.string.op_reboot, str(R.string.ok_reboot)) { c -> c.reboot() }
 
-    fun setUserPassword(u: OnvifUser, newPass: String) = op("Change password", "Password changed for ${u.name}") { c ->
+    fun setUserPassword(u: OnvifUser, newPass: String) = op(R.string.op_change_password, str(R.string.ok_password, u.name)) { c ->
         c.setUserPassword(u.name, newPass, u.level)
     }
 
-    fun createUser(name: String, pass: String, level: String) = op("Create user", "User $name created") { c ->
+    fun createUser(name: String, pass: String, level: String) = op(R.string.op_create_user, str(R.string.ok_user_created, name)) { c ->
         c.createUser(name, pass, level); val us = c.getUsers(); onvif.update { it?.copy(users = us) }
     }
 
-    fun deleteUser(name: String) = op("Delete user", "User $name deleted") { c ->
+    fun deleteUser(name: String) = op(R.string.op_delete_user, str(R.string.ok_user_deleted, name)) { c ->
         c.deleteUser(name); val us = c.getUsers(); onvif.update { it?.copy(users = us) }
     }
 
-    fun reloadProfiles() = op("Loading profiles") { c -> val p = c.getProfiles(); onvif.update { it?.copy(profiles = p) } }
+    fun reloadProfiles() = op(R.string.op_load_profiles) { c -> val p = c.getProfiles(); onvif.update { it?.copy(profiles = p) } }
 
     fun loadEncoderOptions(p: MediaProfile) {
         val token = p.encoderToken ?: return
-        op("Loading encoder options") { c ->
+        op(R.string.op_load_encoder) { c ->
             val o = c.getEncoderOptions(token, p.token, p.encoding)
             onvif.update { it?.copy(encoderOptions = it.encoderOptions + (token to o)) }
         }
@@ -237,13 +298,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveEncoder(p: MediaProfile, w: Int?, h: Int?, fps: Int?, bitrate: Int?, quality: Float?, gov: Int?) {
         val token = p.encoderToken ?: return
-        op("Save video settings", "Video settings saved") { c ->
+        op(R.string.op_save_video, str(R.string.ok_video)) { c ->
             c.setEncoder(token, w, h, fps, bitrate, quality, gov)
             val ps = c.getProfiles(); onvif.update { it?.copy(profiles = ps) }
         }
     }
 
-    fun loadImaging(sourceToken: String) = op("Loading image settings") { c ->
+    fun loadImaging(sourceToken: String) = op(R.string.op_load_image) { c ->
         val s = c.getImaging(sourceToken)
         val o = runCatching { c.getImagingOptions(sourceToken) }.getOrNull()
         onvif.update {
@@ -254,12 +315,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveImaging(sourceToken: String, s: ImagingSettings) = op("Save image settings", "Image settings saved") { c ->
+    fun saveImaging(sourceToken: String, s: ImagingSettings) = op(R.string.op_save_image, str(R.string.ok_image)) { c ->
         c.setImaging(sourceToken, s)
         val n = c.getImaging(sourceToken); onvif.update { it?.copy(imaging = it.imaging + (sourceToken to n)) }
     }
 
-    fun loadSnapshot(p: MediaProfile) = op("Snapshot") { c ->
+    /** Apply without a success toast or progress bar, for live tuning while watching the preview. */
+    fun applyImagingQuiet(sourceToken: String, s: ImagingSettings) = op(R.string.op_save_image, quiet = true) { c ->
+        c.setImaging(sourceToken, s)
+        onvif.update { it?.copy(imaging = it.imaging + (sourceToken to s)) }
+    }
+
+    fun loadSnapshot(p: MediaProfile) = op(R.string.op_snapshot) { c ->
         val uri = c.getSnapshotUri(p.token) ?: error("Device returned no snapshot URI")
         val bytes = c.fetchSnapshot(uri)
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("Not an image")
@@ -267,7 +334,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Resolve the RTSP URL for a profile with credentials embedded, then hand it to [onReady]. */
-    fun streamUrl(p: MediaProfile, onReady: (String) -> Unit) = op("Getting stream URL") { c ->
+    fun streamUrl(p: MediaProfile, quiet: Boolean = false, onReady: (String) -> Unit) = op(R.string.op_stream_url, quiet = quiet) { c ->
         val uri = c.getStreamUri(p.token) ?: error("Device returned no stream URI")
         val l = login
         val full = if (l != null && l.user.isNotEmpty()) RtspTemplates.withCredentials(uri, l.user, l.password) else uri

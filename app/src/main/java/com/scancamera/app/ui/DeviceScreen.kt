@@ -43,7 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.scancamera.app.R
 import com.scancamera.app.net.LanDevice
 import com.scancamera.app.net.Ports
 import com.scancamera.app.rtsp.RtspTemplates
@@ -69,30 +71,31 @@ fun DeviceScreen(vm: AppViewModel, ip: String, onBack: () -> Unit, onOnvifConnec
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(d.onvifName ?: d.brand ?: ip) },
-            navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
         )
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
-            SectionCard("Device") {
+            SectionCard(stringResource(R.string.device)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(kindIcon(d.kind), null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text("  ${d.kind.label}", style = MaterialTheme.typography.titleSmall)
+                    Text("  " + kindLabel(d.kind), style = MaterialTheme.typography.titleSmall)
                 }
-                KV("IP", d.ip, mono = true)
-                KV("Hostname", d.hostname)
-                KV("Brand (guess)", d.brand)
-                KV("ONVIF name", d.onvifName)
-                KV("Hardware", d.onvifHardware)
-                KV("Location", d.onvif.firstNotNullOfOrNull { it.location })
-                KV("ONVIF URL", d.onvifXAddr, mono = true)
+                KV(stringResource(R.string.k_ip), d.ip, mono = true)
+                KV(stringResource(R.string.k_hostname), d.hostname, mono = true)
+                KV(stringResource(R.string.k_brand), d.brand)
+                KV(stringResource(R.string.k_onvif_name), d.onvifName)
+                KV(stringResource(R.string.k_hardware), d.onvifHardware, mono = true)
+                KV(stringResource(R.string.k_location), d.onvif.firstNotNullOfOrNull { it.location })
+                KV(stringResource(R.string.k_onvif_url), d.onvifXAddr, mono = true)
                 d.http.forEach { h ->
-                    KV("HTTP :${h.port}", listOfNotNull(h.status?.toString(), h.server, h.title, h.realm?.let { "realm=$it" }).joinToString(" · "))
+                    KV("HTTP :${h.port}", listOfNotNull(h.status?.toString(), h.server, h.title, h.realm?.let { "realm=$it" }).joinToString(" · "), mono = true)
                 }
                 d.rtsp?.let { r ->
-                    KV("RTSP :${r.port}", listOfNotNull(r.server, if (r.needsAuth) "auth required" else "open", r.realm?.let { "realm=$it" }).joinToString(" · "))
+                    val st = stringResource(if (r.needsAuth) R.string.rtsp_auth_required else R.string.rtsp_open)
+                    KV("RTSP :${r.port}", listOfNotNull(r.server, st, r.realm?.let { "realm=$it" }).joinToString(" · "))
                 }
                 if (d.openPorts.isNotEmpty()) {
-                    Text("Open ports", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.open_ports), style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         d.openPorts.sorted().forEach { p -> AssistChip({}, label = { Text("$p ${Ports.NAMES[p] ?: ""}") }) }
                     }
@@ -100,24 +103,21 @@ fun DeviceScreen(vm: AppViewModel, ip: String, onBack: () -> Unit, onOnvifConnec
                 d.webPort?.let { p ->
                     OutlinedButton({
                         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://$ip" + if (p == 80) "" else ":$p")))
-                    }) { Text("Open web page (:$p)") }
+                    }) { Text(stringResource(R.string.open_web, p)) }
                 }
             }
 
-            SectionCard("ONVIF login") {
-                Text(
-                    "Uses only the credentials you enter. Some brands need ONVIF enabled and a separate ONVIF user in the camera's web page.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text("Username") }, singleLine = true)
+            SectionCard(stringResource(R.string.onvif_login)) {
+                Text(stringResource(R.string.onvif_login_hint), style = MaterialTheme.typography.bodySmall)
+                LtrField(user, { user = it }, stringResource(R.string.username))
                 PasswordField(pass, { pass = it })
-                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("ONVIF device service URL") }, singleLine = true)
+                LtrField(url, { url = it }, stringResource(R.string.onvif_service_url))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(remember, { remember = it }); Text("Remember on this phone")
+                    Checkbox(remember, { remember = it }); Text(stringResource(R.string.remember))
                 }
                 val busy = onvif?.connecting == true && onvif?.ip == ip
                 Button({ vm.connectOnvif(ip, user, pass, url, remember) }, enabled = !busy) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Connect")
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(stringResource(R.string.connect))
                 }
                 onvif?.takeIf { it.ip == ip }?.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -137,11 +137,11 @@ private fun RtspCard(ip: String, brand: String?, user: String, pass: String, onP
     val t = templates[idx]
     var custom by rememberSaveable(ip, idx, user, pass) { mutableStateOf(RtspTemplates.build(ip, t, user, pass)) }
 
-    SectionCard("RTSP live view (without ONVIF)") {
-        Text("Pick your brand's URL pattern, or edit the URL directly. Uses the username/password above.", style = MaterialTheme.typography.bodySmall)
+    SectionCard(stringResource(R.string.rtsp_card)) {
+        Text(stringResource(R.string.rtsp_card_hint), style = MaterialTheme.typography.bodySmall)
         ExposedDropdownMenuBox(expanded, { expanded = it }) {
             OutlinedTextField(
-                "${t.brand} — ${t.label}", {}, readOnly = true, label = { Text("Template") },
+                "${t.brand} — ${t.label}", {}, readOnly = true, label = { Text(stringResource(R.string.template)) },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                 modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
             )
@@ -151,7 +151,7 @@ private fun RtspCard(ip: String, brand: String?, user: String, pass: String, onP
                 }
             }
         }
-        OutlinedTextField(custom, { custom = it }, Modifier.fillMaxWidth(), label = { Text("RTSP URL") })
-        Button({ onPlay(custom.trim()) }) { Text("Play") }
+        LtrField(custom, { custom = it }, stringResource(R.string.rtsp_url), singleLine = false)
+        Button({ onPlay(custom.trim()) }) { Text(stringResource(R.string.play)) }
     }
 }

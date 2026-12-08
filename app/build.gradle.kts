@@ -27,6 +27,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    // The in-app language switch needs every language in every install.
+    bundle { language { enableSplit = false } }
 }
 
 kotlin {

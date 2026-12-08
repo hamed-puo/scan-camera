@@ -43,8 +43,10 @@ data class LanDevice(
     }
 }
 
+enum class ScanPhase { STARTING, SWEEP, PORTS, ONVIF, IDENTIFY, DONE, STOPPED }
+
 sealed interface ScanEvent {
-    data class Phase(val text: String) : ScanEvent
+    data class Phase(val phase: ScanPhase, val count: Int = 0) : ScanEvent
     data class Progress(val done: Int, val total: Int) : ScanEvent
     data class Update(val device: LanDevice) : ScanEvent
 }
@@ -69,7 +71,7 @@ class LanScanner(
             selfIp?.let { put(LanDevice(it, isSelf = true)) }
 
             // ---- Phase 1: port sweep ----
-            emit(ScanEvent.Phase("Scanning ${hosts.size} addresses…"))
+            emit(ScanEvent.Phase(ScanPhase.SWEEP, hosts.size))
             val sem = Semaphore(parallelism)
             // 1a: fast liveness sweep (a few common ports + ICMP/echo) over every address.
             val done = AtomicInteger()
@@ -97,7 +99,7 @@ class LanScanner(
             emit(ScanEvent.Progress(hosts.size, hosts.size))
 
             // 1b: full port list, only on hosts that answered.
-            emit(ScanEvent.Phase("Scanning ports on ${found.size} devices…"))
+            emit(ScanEvent.Phase(ScanPhase.PORTS, found.size))
             coroutineScope {
                 found.map { (ip, open) ->
                     async {
@@ -111,7 +113,7 @@ class LanScanner(
             }
 
             // ---- Phase 2: ONVIF WS-Discovery ----
-            emit(ScanEvent.Phase("ONVIF discovery…"))
+            emit(ScanEvent.Phase(ScanPhase.ONVIF))
             val alive = synchronized(devices) { devices.keys.filter { it != selfIp } }
             val matches = runCatching { WsDiscovery.discover(alive) }.getOrDefault(emptyMap())
             for ((ip, m) in matches) {
@@ -121,7 +123,7 @@ class LanScanner(
             }
 
             // ---- Phase 3: fingerprint ----
-            emit(ScanEvent.Phase("Identifying devices…"))
+            emit(ScanEvent.Phase(ScanPhase.IDENTIFY))
             val targets = synchronized(devices) { devices.values.filter { !it.isSelf }.toList() }
             coroutineScope {
                 targets.map { d ->
@@ -136,7 +138,7 @@ class LanScanner(
                     }
                 }.awaitAll()
             }
-            emit(ScanEvent.Phase("Done"))
+            emit(ScanEvent.Phase(ScanPhase.DONE))
         }
 
     private enum class PortState { OPEN, CLOSED, FILTERED }

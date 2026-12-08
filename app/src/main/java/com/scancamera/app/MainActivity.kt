@@ -1,6 +1,7 @@
 package com.scancamera.app
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.scancamera.app.data.AppLocale
 import com.scancamera.app.ui.AppViewModel
 import com.scancamera.app.ui.DeviceScreen
 import com.scancamera.app.ui.HomeScreen
@@ -39,6 +41,8 @@ sealed interface Screen {
 }
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLocale.wrap(newBase))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -68,7 +72,13 @@ class MainActivity : ComponentActivity() {
 
                 BackHandler(enabled = stack.size > 1) { pop() }
                 when (val s = stack.last()) {
-                    Screen.Home -> HomeScreen(vm, hasLoc, ask, onOpenDevice = { push(Screen.Device(it)) }, onPlay = { push(Screen.Player(it, null)) })
+                    Screen.Home -> HomeScreen(
+                        vm, hasLoc, ask,
+                        onOpenDevice = { push(Screen.Device(it)) },
+                        onPlay = { push(Screen.Player(it, null)) },
+                        currentLanguage = remember { AppLocale.current(this@MainActivity) },
+                        onLanguage = { AppLocale.set(this@MainActivity, it) },
+                    )
                     is Screen.Device -> DeviceScreen(
                         vm, s.ip, onBack = ::pop,
                         onOnvifConnected = { push(Screen.Onvif) },

@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
@@ -24,6 +25,9 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -46,7 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import com.scancamera.app.R
 import androidx.compose.ui.unit.dp
 import com.scancamera.app.net.DeviceKind
 import com.scancamera.app.net.Ipv4
@@ -72,7 +78,10 @@ fun HomeScreen(
     onRequestPermission: () -> Unit,
     onOpenDevice: (String) -> Unit,
     onPlay: (String) -> Unit,
+    currentLanguage: String,
+    onLanguage: (String) -> Unit,
 ) {
+    var langMenu by rememberSaveable { mutableStateOf(false) }
     val net by vm.net.collectAsState()
     val scan by vm.scan.collectAsState()
     var camerasOnly by rememberSaveable { mutableStateOf(false) }
@@ -85,10 +94,20 @@ fun HomeScreen(
 
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("Scan Camera") },
+            title = { Text(stringResource(R.string.app_name)) },
             actions = {
-                IconButton({ showUrl = true }) { Icon(Icons.Default.Link, "Open RTSP URL") }
-                IconButton({ vm.refreshNetwork() }) { Icon(Icons.Default.Refresh, "Refresh network") }
+                IconButton({ showUrl = true }) { Icon(Icons.Default.Link, stringResource(R.string.open_rtsp_url)) }
+                IconButton({ vm.refreshNetwork() }) { Icon(Icons.Default.Refresh, stringResource(R.string.refresh_network)) }
+                IconButton({ langMenu = true }) { Icon(Icons.Default.Language, stringResource(R.string.language)) }
+                DropdownMenu(langMenu, { langMenu = false }) {
+                    listOf("" to R.string.lang_system, "fa" to R.string.lang_fa, "en" to R.string.lang_en).forEach { (tag, label) ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(label)) },
+                            leadingIcon = { RadioButton(currentLanguage == tag, null) },
+                            onClick = { langMenu = false; onLanguage(tag) },
+                        )
+                    }
+                }
             },
         )
     }) { pad ->
@@ -97,14 +116,17 @@ fun HomeScreen(
             item {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (scan.running) OutlinedButton({ vm.stopScan() }) { Text("Stop") }
-                        else Button({ vm.startScan() }, enabled = net?.ip != null) { Text(if (scan.devices.isEmpty()) "Scan network" else "Scan again") }
-                        FilterChip(camerasOnly, { camerasOnly = !camerasOnly }, label = { Text("Cameras only ($cams)") })
+                        if (scan.running) OutlinedButton({ vm.stopScan() }) { Text(stringResource(R.string.stop)) }
+                        else Button({ vm.startScan() }, enabled = net?.ip != null) {
+                            Text(stringResource(if (scan.devices.isEmpty()) R.string.scan_network else R.string.scan_again))
+                        }
+                        FilterChip(camerasOnly, { camerasOnly = !camerasOnly }, label = { Text(stringResource(R.string.cameras_only, cams)) })
                     }
-                    if (scan.running || scan.phase != null) {
+                    val phase = phaseText(scan.phase, scan.phaseCount)
+                    if (scan.running || phase != null) {
                         Gap(6)
                         Text(
-                            listOfNotNull(scan.phase, if (scan.total > 0) "${scan.done}/${scan.total}" else null).joinToString("  "),
+                            listOfNotNull(phase, if (scan.running && scan.total > 0) "${scan.done}/${scan.total}" else null).joinToString("  "),
                             style = MaterialTheme.typography.bodySmall,
                         )
                         if (scan.running) LinearProgressIndicator(
@@ -114,7 +136,7 @@ fun HomeScreen(
                     }
                     if (scan.devices.isNotEmpty()) {
                         Gap(4)
-                        Text("${scan.devices.size} devices · $cams cameras/recorders", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.devices_summary, scan.devices.size, cams), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -126,49 +148,48 @@ fun HomeScreen(
         var url by rememberSaveable { mutableStateOf("rtsp://") }
         AlertDialog(
             onDismissRequest = { showUrl = false },
-            title = { Text("Open RTSP URL") },
-            text = {
-                OutlinedTextField(url, { url = it }, label = { Text("rtsp://user:pass@ip:554/path") }, singleLine = true)
-            },
-            confirmButton = { TextButton({ showUrl = false; onPlay(url.trim()) }, enabled = url.length > 10) { Text("Play") } },
-            dismissButton = { TextButton({ showUrl = false }) { Text("Cancel") } },
+            title = { Text(stringResource(R.string.open_rtsp_url)) },
+            text = { LtrField(url, { url = it }, "rtsp://user:pass@ip:554/path") },
+            confirmButton = { TextButton({ showUrl = false; onPlay(url.trim()) }, enabled = url.length > 10) { Text(stringResource(R.string.play)) } },
+            dismissButton = { TextButton({ showUrl = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
 
 @Composable
 private fun NetworkCard(n: WifiNetworkInfo?, hasPerm: Boolean, onRequestPermission: () -> Unit) {
-    SectionCard("Wi-Fi network") {
+    SectionCard(stringResource(R.string.wifi_network)) {
         if (n == null) {
-            Text("Not connected to Wi-Fi. Connect to the camera network and tap refresh.")
+            Text(stringResource(R.string.not_connected))
             return@SectionCard
         }
-        KV("SSID", n.ssid ?: if (hasPerm) "(turn on Location to see)" else "(needs location permission)")
-        KV("BSSID", n.bssid, mono = true)
-        KV("Signal", n.rssi?.let { "$it dBm" })
-        KV("Band", listOfNotNull(n.band, n.channel?.let { "ch $it" }, n.frequencyMhz?.let { "$it MHz" }).joinToString(" · "))
-        KV("Standard", n.wifiStandard)
-        KV("Link speed", n.linkSpeedMbps?.let { "$it Mbps" })
-        KV("Phone IP", n.ip, mono = true)
-        KV("Subnet", listOfNotNull(n.networkAddress, n.subnetMask).joinToString("  "), mono = true)
-        KV("Gateway", n.gateway, mono = true)
-        KV("DNS", n.dns.joinToString(", "), mono = true)
-        KV("DHCP server", n.dhcpServer, mono = true)
-        KV("Domain", n.domain)
-        KV("Interface", n.interfaceName)
-        KV("Internet", if (n.hasInternet) "Yes" else "No (local only)")
-        if (!hasPerm) TextButton(onRequestPermission) { Text("Grant location to show SSID") }
+        KV(stringResource(R.string.k_ssid), n.ssid ?: stringResource(if (hasPerm) R.string.ssid_need_location else R.string.ssid_need_permission))
+        KV(stringResource(R.string.k_bssid), n.bssid, mono = true)
+        KV(stringResource(R.string.k_signal), n.rssi?.let { "$it dBm" }, mono = true)
+        KV(stringResource(R.string.k_band), listOfNotNull(n.band, n.channel?.let { "ch $it" }, n.frequencyMhz?.let { "$it MHz" }).joinToString(" · "), mono = true)
+        KV(stringResource(R.string.k_standard), n.wifiStandard)
+        KV(stringResource(R.string.k_link_speed), n.linkSpeedMbps?.let { "$it Mbps" }, mono = true)
+        KV(stringResource(R.string.k_phone_ip), n.ip, mono = true)
+        KV(stringResource(R.string.k_subnet), listOfNotNull(n.networkAddress, n.subnetMask).joinToString("  "), mono = true)
+        KV(stringResource(R.string.k_gateway), n.gateway, mono = true)
+        KV(stringResource(R.string.k_dns), n.dns.joinToString(", "), mono = true)
+        KV(stringResource(R.string.k_dhcp_server), n.dhcpServer, mono = true)
+        KV(stringResource(R.string.k_domain), n.domain, mono = true)
+        KV(stringResource(R.string.k_interface), n.interfaceName, mono = true)
+        KV(stringResource(R.string.k_internet), stringResource(if (n.hasInternet) R.string.yes else R.string.internet_no))
+        if (!hasPerm) TextButton(onRequestPermission) { Text(stringResource(R.string.grant_location)) }
     }
 }
 
 @Composable
 private fun DeviceRow(d: LanDevice, onClick: () -> Unit) {
-    val title = d.onvifName ?: d.brand ?: d.hostname ?: d.kind.label
+    val title = d.onvifName ?: d.brand ?: d.hostname ?: kindLabel(d.kind)
+    val portsLabel = stringResource(R.string.ports_list, d.openPorts.sorted().joinToString(","))
     val sub = buildList {
         add(d.ip)
         if (d.hostname != null && d.hostname != title) add(d.hostname)
         d.onvifHardware?.let { add(it) }
-        if (d.openPorts.isNotEmpty()) add("ports " + d.openPorts.sorted().joinToString(","))
+        if (d.openPorts.isNotEmpty()) add(portsLabel)
     }.joinToString(" · ")
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
@@ -183,8 +204,8 @@ private fun DeviceRow(d: LanDevice, onClick: () -> Unit) {
         trailingContent = {
             when {
                 d.onvif.isNotEmpty() -> AssistChip({ onClick() }, label = { Text("ONVIF") })
-                d.isSelf -> Text("You")
-                d.isGateway -> Text("Gateway")
+                d.isSelf -> Text(stringResource(R.string.you))
+                d.isGateway -> Text(stringResource(R.string.gateway_badge))
             }
         },
     )
