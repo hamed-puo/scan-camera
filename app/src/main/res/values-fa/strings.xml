@@ -324,4 +324,5 @@
     <string name="latency_intl">بین‌الملل</string>
     <string name="latency_note">زمان برقراری اتصال TCP، بهترین از ۳ بار. آی‌پی عمومی از ipwho.is / ip-api.com گرفته می‌شود.</string>
     <string name="unreachable">بی‌پاسخ</string>
+    <string name="remember_location_off">Location (مکان) گوشی خاموش است و اندروید نام وای‌فای و MAC مودم را نمی‌دهد؛ رمز بر اساس آی‌پی مودم و رنج شبکه ذخیره می‌شود. برای ذخیرهٔ دقیق‌تر بر اساس مودم، Location را روشن کنید.</string>
 </resources>

@@ -1,15 +1,11 @@
 package com.scancamera.app
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -17,7 +13,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.scancamera.app.data.AppLocale
 import com.scancamera.app.ui.Media3Guard
@@ -59,13 +54,6 @@ class MainActivity : ComponentActivity() {
                     if (top is Screen.Device) vm.disconnectOnvif()
                 }
 
-                var hasLoc by remember { mutableStateOf(hasLocation()) }
-                val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-                    hasLoc = hasLocation(); vm.refreshNetwork()
-                }
-                val ask = { launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
-                LaunchedEffect(Unit) { if (!hasLoc) ask() }
-
                 BackHandler(enabled = stack.size > 1) { pop() }
                 val netInfo by vm.net.collectAsState()
                 androidx.compose.runtime.CompositionLocalProvider(com.scancamera.app.ui.LocalNet provides netInfo) {
@@ -73,7 +61,7 @@ class MainActivity : ComponentActivity() {
                 saveable.SaveableStateProvider(current.toString()) {
                 when (val s = current) {
                     Screen.Home -> HomeScreen(
-                        vm, hasLoc, ask,
+                        vm,
                         onOpenDevice = { push(Screen.Device(it)) },
                         onPlay = { push(Screen.Player(it, null)) },
                         currentLanguage = remember { AppLocale.current(this@MainActivity) },
@@ -94,7 +82,4 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    private fun hasLocation() =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 }

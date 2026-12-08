@@ -34,6 +34,8 @@ data class WifiNetworkInfo(
     val privateDns: String? = null,
     val vpnActive: Boolean = false,
     val leaseSec: Int? = null,
+    /** The router's IPv6 link-local address; usually derived from its MAC, so it identifies the router. */
+    val gateway6: String? = null,
 ) {
     val subnetMask get() = prefix?.let { Ipv4.prefixToMask(it) }
     val broadcast get() = if (ip != null && prefix != null) Ipv4.broadcastAddress(ip, prefix) else null
@@ -102,6 +104,8 @@ object WifiInfoReader {
             mtu = if (Build.VERSION.SDK_INT >= 29) lp?.mtu?.takeIf { it > 0 } else null,
             privateDns = if (lp?.isPrivateDnsActive == true) lp.privateDnsServerName ?: "auto" else null,
             vpnActive = cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true },
+            gateway6 = lp?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is java.net.Inet6Address }
+                ?.gateway?.hostAddress?.substringBefore('%'),
             leaseSec = runCatching { wm.dhcpInfo?.leaseDuration?.takeIf { it > 0 } }.getOrNull(),
         )
     }

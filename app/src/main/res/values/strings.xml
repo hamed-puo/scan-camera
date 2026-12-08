@@ -324,4 +324,5 @@
     <string name="latency_intl">International</string>
     <string name="latency_note">TCP handshake time, best of 3. The public IP is looked up with ipwho.is / ip-api.com.</string>
     <string name="unreachable">No answer</string>
+    <string name="remember_location_off">Location is off, so Android hides the Wi-Fi name and the modem MAC: the password is saved for this gateway and subnet. Turn Location on for the most reliable per-modem saving.</string>
 </resources>

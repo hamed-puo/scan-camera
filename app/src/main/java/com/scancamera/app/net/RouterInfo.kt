@@ -183,3 +183,44 @@ object RouterInfoReader {
         } finally { c.disconnect() }
     }.getOrNull()
 }
+
+/**
+ * A stable identity of the modem/router without the Location permission (which Android
+ * requires for the Wi-Fi BSSID): its UPnP device UUID, else a fingerprint of its web server.
+ */
+object RouterId {
+    fun read(gateway: String, network: Network?): String? = upnpUuid(gateway, network) ?: webFingerprint(gateway)
+
+    private fun upnpUuid(gateway: String, network: Network?): String? = runCatching {
+        val msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n" +
+            "ST: upnp:rootdevice\r\n\r\n").toByteArray()
+        DatagramSocket().use { s ->
+            runCatching { network?.bindSocket(s) }
+            s.soTimeout = 300
+            val gw = InetAddress.getByName(gateway)
+            val end = System.currentTimeMillis() + 1800
+            var sent = 0
+            val buf = ByteArray(2048)
+            while (System.currentTimeMillis() < end) {
+                if (sent < 2) {
+                    runCatching { s.send(DatagramPacket(msg, msg.size, gw, 1900)) }
+                    runCatching { s.send(DatagramPacket(msg, msg.size, InetAddress.getByName("239.255.255.250"), 1900)) }
+                    sent++
+                }
+                val p = DatagramPacket(buf, buf.size)
+                try { s.receive(p) } catch (_: SocketTimeoutException) { continue }
+                if (p.address.hostAddress != gateway) continue
+                val usn = ClientId.parseSsdp(String(p.data, 0, p.length, Charsets.UTF_8))["usn"] ?: continue
+                Regex("uuid:([0-9a-fA-F-]{8,})").find(usn)?.let { return@runCatching "upnp:" + it.groupValues[1].lowercase() }
+            }
+        }
+        null
+    }.getOrNull()
+
+    private fun webFingerprint(gateway: String): String? {
+        val b = Banner.http(gateway, 80) ?: Banner.http(gateway, 8080) ?: return null
+        val f = listOfNotNull(b.server, b.title, b.realm).joinToString("|").ifEmpty { return null }
+        val h = java.security.MessageDigest.getInstance("SHA-256").digest(f.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+        return "web:$h"
+    }
+}

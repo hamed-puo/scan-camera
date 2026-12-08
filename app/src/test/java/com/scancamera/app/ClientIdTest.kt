@@ -75,8 +75,14 @@ class ClientIdTest {
 
     @Test
     fun loginsAreKeyedByNetwork() {
-        assertEquals(listOf("ap:aa:bb:cc:dd:ee:ff", "net:Office|192.168.1.1"),
-            CredentialStore.keysFor("AA:BB:CC:DD:EE:FF", "Office", "192.168.1.1"))
-        assertEquals(emptyList<String>(), CredentialStore.keysFor(null, null, "192.168.1.1"))
+        assertEquals(listOf("ap:aa:bb:cc:dd:ee:ff", "net:Office|192.168.1.1", "gw:192.168.1.1/24|"),
+            CredentialStore.keysFor("AA:BB:CC:DD:EE:FF", "Office", "192.168.1.1", 24))
+        // Location off: no SSID/BSSID, still saved by gateway (+ router IPv6 link-local).
+        assertEquals(listOf("gw:192.168.1.1/24|fe80::723a:cbff:fe0a:e77a"),
+            CredentialStore.keysFor(null, null, "192.168.1.1", 24, "FE80::723A:CBFF:FE0A:E77A"))
+        assertEquals(emptyList<String>(), CredentialStore.keysFor(null, null, null))
+        // No Location permission: the modem's own UPnP UUID separates two "192.168.1.1" sites.
+        assertEquals(listOf("rt:upnp:1234-abcd", "gw:192.168.1.1/24|"),
+            CredentialStore.keysFor(null, null, "192.168.1.1", 24, null, "upnp:1234-abcd"))
     }
 }

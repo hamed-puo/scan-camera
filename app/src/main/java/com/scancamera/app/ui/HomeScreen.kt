@@ -136,8 +136,6 @@ private enum class HomeTab(val label: Int, val icon: ImageVector) {
 @Composable
 fun HomeScreen(
     vm: AppViewModel,
-    hasLocationPermission: Boolean,
-    onRequestPermission: () -> Unit,
     onOpenDevice: (String) -> Unit,
     onPlay: (String) -> Unit,
     currentLanguage: String,
@@ -146,6 +144,7 @@ fun HomeScreen(
 ) {
     val net by vm.net.collectAsState()
     val scan by vm.scan.collectAsState()
+    val credsVersion by vm.creds.version.collectAsState()
     var tabIdx by rememberSaveable { mutableStateOf(0) }
     var langMenu by rememberSaveable { mutableStateOf(false) }
     var showUrl by rememberSaveable { mutableStateOf(false) }
@@ -210,7 +209,7 @@ fun HomeScreen(
             if (tab == HomeTab.WAN) {
                 WanTab(vm, net)
             } else if (tab == HomeTab.NETWORK) {
-                NetworkTab(vm, net, hasLocationPermission, onRequestPermission)
+                NetworkTab(vm, net)
             } else {
                 val list = if (tab == HomeTab.CAMERAS) cameras else others
                 LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
@@ -232,7 +231,7 @@ fun HomeScreen(
                         }
                         list.isEmpty() -> item { EmptyState(Icons.Default.Devices, stringResource(R.string.empty_devices), null) }
                         else -> items(list, key = { it.ip }) { d ->
-                            DeviceCard(d, saved = vm.creds.get(d.ip) != null, big = tab == HomeTab.CAMERAS) { onOpenDevice(d.ip) }
+                            DeviceCard(d, saved = credsVersion >= 0 && vm.creds.get(d.ip) != null, big = tab == HomeTab.CAMERAS) { onOpenDevice(d.ip) }
                         }
                     }
                 }
@@ -419,7 +418,7 @@ fun Pill(text: String, color: Color) {
 // ---------------------------------------------------------------- network tab
 
 @Composable
-private fun NetworkTab(vm: AppViewModel, n: WifiNetworkInfo?, hasPerm: Boolean, onRequestPermission: () -> Unit) {
+private fun NetworkTab(vm: AppViewModel, n: WifiNetworkInfo?) {
     val test by vm.netTest.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
         InternetCard(test, enabled = n != null, onRun = vm::runInternetTest)
@@ -429,7 +428,8 @@ private fun NetworkTab(vm: AppViewModel, n: WifiNetworkInfo?, hasPerm: Boolean, 
                 TextButton(vm::refreshNetwork) { Text(stringResource(R.string.refresh)) }
                 return@SectionCard
             }
-            KV(stringResource(R.string.k_ssid), n.ssid ?: stringResource(if (hasPerm) R.string.ssid_need_location else R.string.ssid_need_permission))
+            // No Location permission: Android hides SSID/BSSID, so these rows usually stay hidden.
+            KV(stringResource(R.string.k_ssid), n.ssid)
             KV(stringResource(R.string.k_bssid), n.bssid, mono = true)
             KV(stringResource(R.string.k_signal), n.rssi?.let { "$it dBm  ${signalBars(it)}" }, mono = true)
             KV(stringResource(R.string.k_band), listOfNotNull(n.band, n.channel?.let { "ch $it" }, n.frequencyMhz?.let { "$it MHz" }).joinToString(" · "), mono = true)
@@ -438,7 +438,6 @@ private fun NetworkTab(vm: AppViewModel, n: WifiNetworkInfo?, hasPerm: Boolean, 
             if (n.txMbps != null || n.rxMbps != null) KV(stringResource(R.string.k_link_txrx), "${n.txMbps ?: "?"} / ${n.rxMbps ?: "?"} Mbps", mono = true)
             KV(stringResource(R.string.k_max_link), n.maxMbps?.let { "$it Mbps" }, mono = true)
             KV(stringResource(R.string.k_security), n.security)
-            if (!hasPerm) TextButton(onRequestPermission) { Text(stringResource(R.string.grant_location)) }
         }
         if (n != null && n.gateway != null) RouterCard(vm, n)
         if (n != null) SectionCard(stringResource(R.string.ip_settings), icon = Icons.Default.Settings) {

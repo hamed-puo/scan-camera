@@ -241,7 +241,7 @@ fun PlayerScreen(vm: AppViewModel, url: String, ptzProfile: String?, onBack: () 
         )
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
-            RtspLiveView(url, tcp, onStatus = { status = it }, onVideoSize = { size = it }, forceVlc = vlc, onEngine = { engineVlc = it })
+            RtspLiveView(url, tcp, onStatus = { status = it; if (it == LiveStatus.Live) vm.rememberRtspLogin(url) }, onVideoSize = { size = it }, forceVlc = vlc, onEngine = { engineVlc = it })
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     liveStatusText(status),

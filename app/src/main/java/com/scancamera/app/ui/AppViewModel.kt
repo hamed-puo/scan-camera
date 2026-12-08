@@ -91,6 +91,11 @@ data class OnvifUi(
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
+    // "<Wi-Fi connection>|<gateway>" -> modem identity (see RouterId); keys saved logins per modem.
+    // Declared first: init {} below calls refreshNetwork(), which uses them.
+    private val routerIds = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val routerIdAsked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
 
     val net = MutableStateFlow<WifiNetworkInfo?>(null)
     val scan = MutableStateFlow(ScanUi())
@@ -139,6 +144,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** A stream played with these credentials, so they are right: remember them for the camera. */
+    fun rememberRtspLogin(url: String) {
+        val u = runCatching { java.net.URI(url) }.getOrNull() ?: return
+        val ip = u.host ?: return
+        val info = u.rawUserInfo ?: return
+        val user = java.net.URLDecoder.decode(info.substringBefore(':'), "UTF-8").ifEmpty { return }
+        val pass = java.net.URLDecoder.decode(info.substringAfter(':', ""), "UTF-8")
+        val old = creds.get(ip)
+        if (old?.user == user && old.password == pass) return
+        // Keep a working ONVIF login of another user (e.g. admin) instead of the video-only one.
+        if (old != null && old.onvifUrl != null && old.user != user) return
+        creds.save(ip, SavedLogin(user, pass, old?.onvifUrl))
+    }
+
     fun runInternetTest() {
         if (netTest.value.running) return
         refreshNetwork()
@@ -157,7 +176,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val onvif = MutableStateFlow<OnvifUi?>(null)
     /** Logins are remembered per network (router BSSID, or Wi-Fi name + gateway), never across sites. */
     val creds = CredentialStore(app) {
-        net.value?.let { CredentialStore.keysFor(it.bssid, it.ssid, it.gateway) } ?: emptyList()
+        net.value?.let { CredentialStore.keysFor(it.bssid, it.ssid, it.gateway, it.prefix, it.gateway6, routerIds["${it.network}|${it.gateway}"]) } ?: emptyList()
     }
 
     private var scanJob: Job? = null
@@ -194,6 +213,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshNetwork() {
         val info = WifiInfoReader.read(ctx)
         net.value = info
+        val gw = info?.gateway
+        val idKey = "${info?.network}|$gw"
+        if (gw != null && routerIdAsked.add(idKey)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                com.scancamera.app.net.RouterId.read(gw, info.network)?.let {
+                    routerIds[idKey] = it
+                    creds.version.value++ // saved-login badges may change now
+                }
+            }
+        }
         // Route every socket of this app over Wi-Fi, even if Wi-Fi has no internet
         // (typical for camera-only networks) and Android would prefer mobile data.
         runCatching { ctx.getSystemService(ConnectivityManager::class.java).bindProcessToNetwork(info?.network) }
