@@ -1,0 +1,164 @@
+package com.scancamera.app.net
+
+import com.scancamera.app.onvif.ProbeMatch
+import com.scancamera.app.onvif.WsDiscovery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.coroutineContext
+
+data class LanDevice(
+    val ip: String,
+    val hostname: String? = null,
+    val openPorts: Set<Int> = emptySet(),
+    val http: List<HttpBanner> = emptyList(),
+    val rtsp: RtspBanner? = null,
+    val onvif: List<ProbeMatch> = emptyList(),
+    val brand: String? = null,
+    val kind: DeviceKind = DeviceKind.UNKNOWN,
+    val isSelf: Boolean = false,
+    val isGateway: Boolean = false,
+) {
+    val isCameraLike get() = kind == DeviceKind.CAMERA || kind == DeviceKind.NVR
+    val onvifName get() = onvif.firstNotNullOfOrNull { it.name }
+    val onvifHardware get() = onvif.firstNotNullOfOrNull { it.hardware }
+    val onvifXAddr get() = onvif.firstNotNullOfOrNull { WsDiscovery.bestXAddr(it) }
+    val webPort get() = http.firstOrNull()?.port ?: listOf(80, 8080, 81, 88).firstOrNull { it in openPorts }
+
+    fun reclassify(): LanDevice {
+        val b = BrandGuess.brand(onvif, http, rtsp, openPorts, hostname)
+        return copy(brand = b, kind = BrandGuess.kind(isSelf, isGateway, onvif, http, rtsp, openPorts, b))
+    }
+}
+
+sealed interface ScanEvent {
+    data class Phase(val text: String) : ScanEvent
+    data class Progress(val done: Int, val total: Int) : ScanEvent
+    data class Update(val device: LanDevice) : ScanEvent
+}
+
+/**
+ * Three phases: TCP connect sweep (alive hosts + open ports), WS-Discovery,
+ * then banner grabbing / reverse DNS for alive hosts. All sockets go over
+ * Wi-Fi because the process is bound to the Wi-Fi network by the caller.
+ */
+class LanScanner(
+    private val connectTimeoutMs: Int = 450,
+    private val parallelism: Int = 160,
+) {
+    suspend fun scan(hosts: List<String>, selfIp: String?, gateway: String?, emit: suspend (ScanEvent) -> Unit) =
+        withContext(Dispatchers.IO) {
+            val devices = LinkedHashMap<String, LanDevice>()
+            suspend fun put(d: LanDevice) {
+                val r = d.reclassify()
+                synchronized(devices) { devices[r.ip] = r }
+                emit(ScanEvent.Update(r))
+            }
+            selfIp?.let { put(LanDevice(it, isSelf = true)) }
+
+            // ---- Phase 1: port sweep ----
+            emit(ScanEvent.Phase("Scanning ${hosts.size} addresses…"))
+            val sem = Semaphore(parallelism)
+            // 1a: fast liveness sweep (a few common ports + ICMP/echo) over every address.
+            val done = AtomicInteger()
+            val found = java.util.concurrent.ConcurrentHashMap<String, MutableSet<Int>>()
+            coroutineScope {
+                hosts.filter { it != selfIp }.map { ip ->
+                    async {
+                        val open = java.util.Collections.synchronizedSet(HashSet<Int>())
+                        val states = (Ports.QUICK.map { port ->
+                            async { sem.withPermit { coroutineContext.ensureActive(); probe(ip, port).also { if (it == PortState.OPEN) open += port } } }
+                        } + async {
+                            sem.withPermit {
+                                if (runCatching { InetAddress.getByName(ip).isReachable(700) }.getOrDefault(false)) PortState.CLOSED else PortState.FILTERED
+                            }
+                        }).awaitAll()
+                        if (states.any { it != PortState.FILTERED } || ip == gateway) {
+                            found[ip] = open
+                            put(LanDevice(ip, openPorts = open.toSet(), isGateway = ip == gateway))
+                        }
+                        val n = done.incrementAndGet()
+                        if (n % 8 == 0) emit(ScanEvent.Progress(n, hosts.size))
+                    }
+                }.awaitAll()
+            }
+            emit(ScanEvent.Progress(hosts.size, hosts.size))
+
+            // 1b: full port list, only on hosts that answered.
+            emit(ScanEvent.Phase("Scanning ports on ${found.size} devices…"))
+            coroutineScope {
+                found.map { (ip, open) ->
+                    async {
+                        Ports.SCAN.filter { it !in Ports.QUICK }.map { port ->
+                            async { sem.withPermit { if (probe(ip, port) == PortState.OPEN) open += port } }
+                        }.awaitAll()
+                        val cur = synchronized(devices) { devices[ip] } ?: LanDevice(ip, isGateway = ip == gateway)
+                        put(cur.copy(openPorts = open.toSet()))
+                    }
+                }.awaitAll()
+            }
+
+            // ---- Phase 2: ONVIF WS-Discovery ----
+            emit(ScanEvent.Phase("ONVIF discovery…"))
+            val alive = synchronized(devices) { devices.keys.filter { it != selfIp } }
+            val matches = runCatching { WsDiscovery.discover(alive) }.getOrDefault(emptyMap())
+            for ((ip, m) in matches) {
+                if (ip == selfIp) continue
+                val cur = synchronized(devices) { devices[ip] } ?: LanDevice(ip, isGateway = ip == gateway)
+                put(cur.copy(onvif = m))
+            }
+
+            // ---- Phase 3: fingerprint ----
+            emit(ScanEvent.Phase("Identifying devices…"))
+            val targets = synchronized(devices) { devices.values.filter { !it.isSelf }.toList() }
+            coroutineScope {
+                targets.map { d ->
+                    async {
+                        val httpPorts = Ports.HTTP.filter { it in d.openPorts }.take(2)
+                        val http = httpPorts.mapNotNull { p -> sem.withPermit { Banner.http(d.ip, p) } }
+                        val rtspPort = Ports.RTSP_PORTS.firstOrNull { it in d.openPorts }
+                        val rtsp = rtspPort?.let { p -> sem.withPermit { Banner.rtsp(d.ip, p) } }
+                        val host = reverseDns(d.ip)
+                        val cur = synchronized(devices) { devices[d.ip] } ?: d
+                        put(cur.copy(http = http, rtsp = rtsp, hostname = host))
+                    }
+                }.awaitAll()
+            }
+            emit(ScanEvent.Phase("Done"))
+        }
+
+    private enum class PortState { OPEN, CLOSED, FILTERED }
+
+    private fun probe(ip: String, port: Int): PortState = try {
+        Socket().use { it.connect(InetSocketAddress(ip, port), connectTimeoutMs) }
+        PortState.OPEN
+    } catch (e: ConnectException) {
+        // ECONNREFUSED = host answered with RST, so it is alive. EHOSTUNREACH etc. = nothing there.
+        if (e.message?.contains("ECONNREFUSED") == true || e.message?.contains("refused", true) == true) PortState.CLOSED
+        else PortState.FILTERED
+    } catch (_: Exception) {
+        PortState.FILTERED
+    }
+
+    /** Reverse DNS can block for many seconds; run it on a detached pool and stop waiting after 2.5 s. */
+    private fun reverseDns(ip: String): String? = runCatching {
+        dnsPool.submit<String?> { InetAddress.getByName(ip).canonicalHostName?.takeIf { it != ip } }
+            .get(2500, TimeUnit.MILLISECONDS)
+    }.getOrNull()
+
+    private companion object {
+        val dnsPool: java.util.concurrent.ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, "rdns").apply { isDaemon = true } }
+    }
+}
