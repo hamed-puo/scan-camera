@@ -52,7 +52,19 @@ data class ScanUi(
     val done: Int = 0,
     val total: Int = 0,
     val devices: Map<String, LanDevice> = emptyMap(),
+    /** Whole-scan progress 0..100 across all stages (each stage owns a slice). */
+    val percent: Int = 0,
 )
+
+/** Share of the whole scan each stage covers, as [start, end) percent. */
+private fun ScanPhase.slice(): IntRange = when (this) {
+    ScanPhase.STARTING -> 0..0
+    ScanPhase.SWEEP -> 0..55
+    ScanPhase.PORTS -> 55..80
+    ScanPhase.ONVIF -> 80..88
+    ScanPhase.IDENTIFY -> 88..100
+    ScanPhase.DONE, ScanPhase.STOPPED -> 100..100
+}
 
 data class OnvifUi(
     val ip: String,
@@ -82,6 +94,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val net = MutableStateFlow<WifiNetworkInfo?>(null)
     val scan = MutableStateFlow(ScanUi())
+
+    /** Internet test of the current Wi-Fi: null = never run; steps fill in as they finish. */
+    data class NetTestUi(val running: Boolean = false, val report: com.scancamera.app.net.InternetReport? = null)
+    val netTest = MutableStateFlow(NetTestUi())
+
+    fun runInternetTest() {
+        if (netTest.value.running) return
+        refreshNetwork()
+        val n = net.value
+        netTest.value = NetTestUi(running = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val ic = com.scancamera.app.net.InternetCheck
+            var r = com.scancamera.app.net.InternetReport(null, null, null)
+            r = r.copy(gateway = ic.gateway(n?.gateway, n?.network)); netTest.value = NetTestUi(true, r)
+            r = r.copy(dns = ic.dns(n?.network)); netTest.value = NetTestUi(true, r)
+            val (http, portal) = ic.http(n?.network)
+            r = r.copy(http = http, captivePortal = portal)
+            netTest.value = NetTestUi(false, r)
+        }
+    }
     val onvif = MutableStateFlow<OnvifUi?>(null)
     val creds = CredentialStore(app)
 
@@ -124,24 +156,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { ctx.getSystemService(ConnectivityManager::class.java).bindProcessToNetwork(info?.network) }
     }
 
+    private var lastScanNet: String? = null
+
+    private fun netKey(n: WifiNetworkInfo) = listOf(n.gateway, n.prefix, n.bssid ?: n.ssid).joinToString("|")
+
+    /** Scan on first launch and whenever the phone joins a different network. */
+    fun autoScan() {
+        val n = net.value ?: return
+        if (n.ip != null && !scan.value.running && netKey(n) != lastScanNet) startScan()
+    }
+
     fun startScan() {
         refreshNetwork()
         val n = net.value ?: return
         val ip = n.ip ?: return
         val hosts = Ipv4.hostsToScan(ip, n.prefix ?: 24)
         scanJob?.cancel()
-        // Keep what the last scan found on this subnet, so a rescan never makes devices vanish or lose details.
-        val keep = scan.value.devices.filter { (k, d) -> Ipv4.sameSubnet(k, ip, n.prefix ?: 24) || d.vendor != null }
-        scan.value = ScanUi(running = true, phase = ScanPhase.STARTING, total = hosts.size, devices = keep)
+        // Every scan starts from an empty list: only what answers this time is shown.
+        lastScanNet = netKey(n)
+        scan.value = ScanUi(running = true, phase = ScanPhase.STARTING, total = hosts.size)
         scanJob = viewModelScope.launch {
             val wm = ctx.applicationContext.getSystemService(WifiManager::class.java)
             val lock = wm.createMulticastLock("onvif-discovery").apply { setReferenceCounted(false); acquire() }
             try {
                 LanScanner().scan(hosts, ip, n.gateway, n.broadcast) { ev ->
                     when (ev) {
-                        is ScanEvent.Phase -> scan.update { it.copy(phase = ev.phase, phaseCount = ev.count) }
-                        is ScanEvent.Progress -> scan.update { it.copy(done = ev.done, total = ev.total) }
+                        is ScanEvent.Phase -> scan.update {
+                            it.copy(phase = ev.phase, phaseCount = ev.count, done = 0, percent = maxOf(it.percent, ev.phase.slice().first))
+                        }
+                        is ScanEvent.Progress -> scan.update {
+                            val s = (it.phase ?: ScanPhase.STARTING).slice()
+                            val p = s.first + (s.last - s.first) * ev.done / ev.total.coerceAtLeast(1)
+                            it.copy(done = ev.done, total = ev.total, percent = maxOf(it.percent, p.coerceIn(0, 100)))
+                        }
                         is ScanEvent.Update -> scan.update {
+                            // Later stages add facts to what earlier stages of this same scan found.
                             it.copy(devices = it.devices + (ev.device.ip to ev.device.mergedWith(it.devices[ev.device.ip])))
                         }
                     }

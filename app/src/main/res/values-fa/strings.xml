@@ -245,4 +245,27 @@
     <string name="other_range_title">این دستگاه در رنج IP دیگری است</string>
     <string name="other_range_body">به جستجوی برادکست برند جواب داد، ولی آدرسش %1$s در رنج این وای‌فای (%2$s) نیست. تا هم‌رنج نشوند، گوشی نمی‌تواند با ONVIF، وب یا RTSP به آن وصل شود.</string>
     <string name="other_range_fix">برای دسترسی فعلاً: در تنظیمات وای‌فای گوشی IP ثابت مثل %1$s با ماسک %2$s بدهید (تا برگرداندن به DHCP اینترنت قطع است)، یا IP دستگاه را با ابزار خود برند به رنج این شبکه ببرید.</string>
+    <string name="tagline">جعبه‌ابزار شبکه و دوربین</string>
+    <string name="about">درباره</string>
+    <string name="version_fmt">نسخه %1$s</string>
+    <string name="about_purpose">بر حسب رفع نیاز، برای تکنسین‌های سیستم‌های امنیتی و شبکه‌کارها ساخته شده است.</string>
+    <string name="about_f_network">اسکن شبکه وای‌فای، مشخصات کامل شبکه و تست اینترنت</string>
+    <string name="about_f_cameras">پیدا کردن دوربین و دستگاه ضبط همه برندها، حتی در رنج IP دیگر (هایک‌ویژن، داهوا، XMEye)</string>
+    <string name="about_f_onvif">ورود با ONVIF، تغییر تنظیمات و دیدن تصویر زنده با RTSP</string>
+    <string name="creator">سازنده</string>
+    <string name="send_email">ارسال ایمیل</string>
+    <string name="ip_settings">تنظیمات IP</string>
+    <string name="net_test_title">تست اینترنت</string>
+    <string name="net_test_run">تست</string>
+    <string name="net_test_again">تست دوباره</string>
+    <string name="net_testing">در حال تست…</string>
+    <string name="net_not_tested">هنوز تست نشده</string>
+    <string name="net_online">اینترنت وصل است</string>
+    <string name="net_offline">اینترنت قطع است</string>
+    <string name="net_portal">صفحه ورود (کپتیو پورتال) جلوی اینترنت را گرفته</string>
+    <string name="step_gateway">روتر (گیت‌وی)</string>
+    <string name="step_dns">DNS (پیدا کردن نام‌ها)</string>
+    <string name="step_http">سرورهای اینترنت (HTTP)</string>
+    <string name="net_test_note">فقط از طریق همین وای‌فای سنجیده می‌شود (نه اینترنت سیم‌کارت). چند سرور مستقل امتحان می‌شود تا اگر یکی فیلتر بود، نتیجه غلط نشود.</string>
+    <string name="stop_percent">توقف (٪%1$d)</string>
 </resources>

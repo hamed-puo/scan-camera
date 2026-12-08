@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Camera lens inside radar sweeps. Artwork stays within the 66dp safe zone (21..87). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- radar sweeps -->
+    <path android:strokeColor="#FF22D3EE" android:strokeWidth="3.2" android:strokeLineCap="round"
+        android:pathData="M54,23 A31,31 0 0,1 85,54"/>
+    <path android:strokeColor="#9922D3EE" android:strokeWidth="3.2" android:strokeLineCap="round"
+        android:pathData="M54,85 A31,31 0 0,1 23,54"/>
+    <path android:strokeColor="#CC7DD3FC" android:strokeWidth="2.6" android:strokeLineCap="round"
+        android:pathData="M54,30.5 A23.5,23.5 0 0,1 77.5,54"/>
+    <!-- lens body -->
+    <path android:pathData="M54,36a18,18 0 1,1 0,36a18,18 0 1,1 0,-36z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="54" android:gradientRadius="18">
+                <item android:offset="0" android:color="#FF0B1A33"/>
+                <item android:offset="1" android:color="#FF132A4A"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:strokeColor="#FFE0F7FF" android:strokeWidth="3"
+        android:pathData="M54,36a18,18 0 1,1 0,36a18,18 0 1,1 0,-36z"/>
+    <!-- iris -->
+    <path android:pathData="M54,45a9,9 0 1,1 0,18a9,9 0 1,1 0,-18z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="45" android:startY="45" android:endX="63" android:endY="63">
+                <item android:offset="0" android:color="#FF22D3EE"/>
+                <item android:offset="1" android:color="#FF6366F1"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- glint -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M50.5,47.5a2.6,2.6 0 1,1 0,5.2a2.6,2.6 0 1,1 0,-5.2z"/>
+    <!-- live dot -->
+    <path android:fillColor="#FFF43F5E" android:pathData="M75,30a3.4,3.4 0 1,1 0,6.8a3.4,3.4 0 1,1 0,-6.8z"/>
+</vector>

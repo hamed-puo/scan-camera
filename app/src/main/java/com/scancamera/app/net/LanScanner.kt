@@ -41,9 +41,9 @@ data class LanDevice(
     val webPort get() = http.firstOrNull()?.port ?: listOf(80, 8080, 81, 88).firstOrNull { it in openPorts }
 
     /** Combines a fresh (possibly partial) scan result with what an earlier scan already knew. */
-    fun mergedWith(old: LanDevice?): LanDevice = if (old == null) this else copy(
+    fun mergedWith(old: LanDevice?, unionPorts: Boolean = true): LanDevice = if (old == null) this else copy(
         hostname = hostname ?: old.hostname,
-        openPorts = openPorts + old.openPorts,
+        openPorts = if (unionPorts) openPorts + old.openPorts else openPorts,
         http = http.ifEmpty { old.http },
         rtsp = rtsp ?: old.rtsp,
         onvif = onvif.ifEmpty { old.onvif },
@@ -91,32 +91,41 @@ class LanScanner(
             emit(ScanEvent.Phase(ScanPhase.SWEEP, hosts.size))
             val sem = Semaphore(parallelism)
             // 1a: fast liveness sweep (a few common ports + ICMP/echo) over every address.
-            val done = AtomicInteger()
+            // Progress counts individual probes: hosts all finish together at the end, probes don't.
+            val sweepTotal = hosts.size * (Ports.QUICK.size + 1)
+            val sweepDone = AtomicInteger()
+            suspend fun sweepTick() {
+                val n = sweepDone.incrementAndGet()
+                if (n % 40 == 0) emit(ScanEvent.Progress(n, sweepTotal))
+            }
             val found = java.util.concurrent.ConcurrentHashMap<String, MutableSet<Int>>()
             coroutineScope {
                 hosts.filter { it != selfIp }.map { ip ->
                     async {
                         val open = java.util.Collections.synchronizedSet(HashSet<Int>())
                         val states = (Ports.QUICK.map { port ->
-                            async { sem.withPermit { coroutineContext.ensureActive(); probe(ip, port).also { if (it == PortState.OPEN) open += port } } }
+                            async {
+                                sem.withPermit { coroutineContext.ensureActive(); probe(ip, port).also { if (it == PortState.OPEN) open += port } }
+                                    .also { sweepTick() }
+                            }
                         } + async {
                             sem.withPermit {
                                 if (runCatching { InetAddress.getByName(ip).isReachable(700) }.getOrDefault(false)) PortState.CLOSED else PortState.FILTERED
-                            }
+                            }.also { sweepTick() }
                         }).awaitAll()
                         if (states.any { it != PortState.FILTERED } || ip == gateway) {
                             found[ip] = open
                             put(LanDevice(ip, openPorts = open.toSet(), isGateway = ip == gateway))
                         }
-                        val n = done.incrementAndGet()
-                        if (n % 8 == 0) emit(ScanEvent.Progress(n, hosts.size))
                     }
                 }.awaitAll()
             }
-            emit(ScanEvent.Progress(hosts.size, hosts.size))
+            emit(ScanEvent.Progress(sweepTotal, sweepTotal))
 
             // 1b: full port list, only on hosts that answered.
             emit(ScanEvent.Phase(ScanPhase.PORTS, found.size))
+            val portsDone = AtomicInteger()
+            val portsTotal = found.values.sumOf { open -> Ports.SCAN.count { it !in open } }
             coroutineScope {
                 found.map { (ip, open) ->
                     async {
@@ -128,6 +137,8 @@ class LanScanner(
                                     if (st == PortState.FILTERED) st = probe(ip, port, connectTimeoutMs * 2)
                                     if (st == PortState.OPEN) open += port
                                 }
+                                val n = portsDone.incrementAndGet()
+                                if (n % 20 == 0) emit(ScanEvent.Progress(n, portsTotal))
                             }
                         }.awaitAll()
                         val cur = synchronized(devices) { devices[ip] } ?: LanDevice(ip, isGateway = ip == gateway)
@@ -161,6 +172,7 @@ class LanScanner(
             // Only addresses in our own subnet: TCP to another range would just time out.
             val inRange = hosts.toHashSet()
             val targets = synchronized(devices) { devices.values.filter { !it.isSelf && it.ip in inRange }.toList() }
+            val idDone = AtomicInteger()
             coroutineScope {
                 targets.map { d ->
                     async {
@@ -171,6 +183,7 @@ class LanScanner(
                         val host = reverseDns(d.ip)
                         val cur = synchronized(devices) { devices[d.ip] } ?: d
                         put(cur.copy(http = http, rtsp = rtsp, hostname = host))
+                        emit(ScanEvent.Progress(idDone.incrementAndGet(), targets.size))
                     }
                 }.awaitAll()
             }

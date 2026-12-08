@@ -245,4 +245,27 @@
     <string name="other_range_title">This device is on a different IP range</string>
     <string name="other_range_body">It answered the brand discovery broadcast, but its address %1$s is not in this Wi-Fi\'s range (%2$s). The phone cannot open ONVIF, web or RTSP connections to it until they are in the same range.</string>
     <string name="other_range_fix">To reach it now: in the phone\'s Wi-Fi settings set a static IP such as %1$s with netmask %2$s (internet stops until you switch back to DHCP), or change the device\'s IP into this network with the brand\'s tool.</string>
+    <string name="tagline">Network &amp; camera toolkit</string>
+    <string name="about">About</string>
+    <string name="version_fmt">Version %1$s</string>
+    <string name="about_purpose">Built out of real field needs, for security-system (CCTV) and network technicians.</string>
+    <string name="about_f_network">Scan the Wi-Fi network and see full network details and an internet test</string>
+    <string name="about_f_cameras">Find cameras and recorders of all brands, even on another IP range (Hikvision, Dahua, XMEye)</string>
+    <string name="about_f_onvif">Log in with ONVIF, change settings, and watch live video over RTSP</string>
+    <string name="creator">Created by</string>
+    <string name="send_email">Send email</string>
+    <string name="ip_settings">IP settings</string>
+    <string name="net_test_title">Internet test</string>
+    <string name="net_test_run">Test</string>
+    <string name="net_test_again">Test again</string>
+    <string name="net_testing">Testing…</string>
+    <string name="net_not_tested">Not tested yet</string>
+    <string name="net_online">Internet works</string>
+    <string name="net_offline">No internet</string>
+    <string name="net_portal">Blocked by a login page (captive portal)</string>
+    <string name="step_gateway">Router (gateway)</string>
+    <string name="step_dns">DNS (name lookup)</string>
+    <string name="step_http">Internet servers (HTTP)</string>
+    <string name="net_test_note">Measured over this Wi-Fi only (not mobile data). Several independent servers are tried, in case one is filtered.</string>
+    <string name="stop_percent">Stop (%1$d%%)</string>
 </resources>
