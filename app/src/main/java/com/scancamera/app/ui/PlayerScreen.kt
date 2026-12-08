@@ -35,6 +35,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,11 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import android.view.TextureView
 import com.scancamera.app.R
 import com.scancamera.app.rtsp.RtspTemplates
+import com.scancamera.app.rtsp.RtspProbe
+import com.scancamera.app.rtsp.RtspProbeResult
+import androidx.media3.container.NalUnitUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Playback state shown under a live view. */
 sealed interface LiveStatus {
@@ -99,7 +106,36 @@ fun RtspLiveView(
     modifier: Modifier = Modifier,
     onStatus: (LiveStatus) -> Unit = {},
     onVideoSize: (VideoSize) -> Unit = {},
+    forceVlc: Boolean = false,
+    onEngine: (vlc: Boolean) -> Unit = {},
 ) {
+    // Media3 is strict about the SDP (it needs SPS/PPS in fmtp); cameras that omit it, or that
+    // fail for any other non-auth reason, are retried once with libVLC.
+    var useVlc by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(useVlc || forceVlc) { onEngine(useVlc || forceVlc) }
+    // If Media3 still crashes on its own thread, MainActivity's guard keeps the app alive and we switch.
+    val crashes by Media3Guard.crashes.collectAsState()
+    val crashesAtStart = remember(url) { crashes }
+    LaunchedEffect(crashes) { if (crashes != crashesAtStart) useVlc = true }
+    if (useVlc || forceVlc) {
+        VlcLiveView(url, tcp, modifier, onStatus)
+        return
+    }
+    // Ask the camera for its SDP first and check it with Media3's own parser (see RtspProbe).
+    var probed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        onStatus(LiveStatus.Connecting)
+        when (val r = withContext(Dispatchers.IO) { RtspProbe.describe(url) }) {
+            is RtspProbeResult.Unauthorized -> { onStatus(LiveStatus.Error("401", null, auth = true)); return@LaunchedEffect }
+            is RtspProbeResult.Sdp -> if (RtspProbe.media3Problem(r.sdp, ::media3SpsCheck) != null) { useVlc = true; return@LaunchedEffect }
+            is RtspProbeResult.Failed -> Unit
+        }
+        probed = true
+    }
+    if (!probed) {
+        Box(modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black))
+        return
+    }
     val ctx = LocalContext.current
     // Some phone hardware decoders (e.g. Exynos HEVC) reject odd camera sub-stream sizes;
     // on a decoder failure the player is rebuilt preferring the software decoders.
@@ -134,6 +170,10 @@ fun RtspLiveView(
                     }
                     val cause = generateSequence(error as Throwable) { it.cause }.mapNotNull { it.message }.lastOrNull()
                     val auth = error.message?.contains("401") == true || cause?.contains("401") == true
+                    if (!auth) {
+                        useVlc = true
+                        return
+                    }
                     onStatus(LiveStatus.Error(error.errorCodeName, cause, auth))
                 }
 
@@ -189,6 +229,8 @@ private val SoftwareFirstSelector = MediaCodecSelector { mime, secure, tunneling
 @Composable
 fun PlayerScreen(vm: AppViewModel, url: String, ptzProfile: String?, onBack: () -> Unit) {
     var tcp by rememberSaveable { mutableStateOf(true) }
+    var vlc by rememberSaveable { mutableStateOf(false) }
+    var engineVlc by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<LiveStatus>(LiveStatus.Connecting) }
     var size by remember { mutableStateOf<VideoSize?>(null) }
 
@@ -199,7 +241,7 @@ fun PlayerScreen(vm: AppViewModel, url: String, ptzProfile: String?, onBack: () 
         )
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
-            RtspLiveView(url, tcp, onStatus = { status = it }, onVideoSize = { size = it })
+            RtspLiveView(url, tcp, onStatus = { status = it }, onVideoSize = { size = it }, forceVlc = vlc, onEngine = { engineVlc = it })
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     liveStatusText(status),
@@ -209,6 +251,11 @@ fun PlayerScreen(vm: AppViewModel, url: String, ptzProfile: String?, onBack: () 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(tcp, { tcp = true }, label = { Text(stringResource(R.string.rtp_tcp)) })
                     FilterChip(!tcp, { tcp = false }, label = { Text(stringResource(R.string.udp)) })
+                }
+                // Player engine: Media3 by default (falls back to VLC by itself), or VLC forced.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!engineVlc, { vlc = false }, label = { Text("Media3") })
+                    FilterChip(engineVlc, { vlc = true }, label = { Text("VLC") })
                 }
                 KV(stringResource(R.string.k_url), RtspTemplates.masked(url), mono = true)
                 if (ptzProfile != null) PtzPad(
@@ -252,4 +299,13 @@ private fun PtzPad(onMove: (Float, Float, Float) -> Unit, onStop: () -> Unit) {
             }
         }
     }
+}
+
+
+/** Runs the same SPS parser Media3's RTSP client uses; throws where Media3 would crash. */
+@OptIn(UnstableApi::class)
+private fun media3SpsCheck(codec: String, nal: ByteArray) {
+    val start = NalUnitUtil.NAL_START_CODE.size
+    if (codec == "h265") NalUnitUtil.parseH265SpsNalUnit(nal, start, nal.size, null)
+    else NalUnitUtil.parseSpsNalUnit(nal, start, nal.size)
 }

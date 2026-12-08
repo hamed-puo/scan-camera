@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.scancamera.app.data.AppLocale
+import com.scancamera.app.ui.Media3Guard
 import com.scancamera.app.ui.AppViewModel
 import com.scancamera.app.ui.DeviceScreen
 import com.scancamera.app.ui.HomeScreen
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLocale.wrap(newBase))
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Media3Guard.install()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {

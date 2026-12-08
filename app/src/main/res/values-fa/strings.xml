@@ -268,4 +268,10 @@
     <string name="step_http">سرورهای اینترنت (HTTP)</string>
     <string name="net_test_note">فقط از طریق همین وای‌فای سنجیده می‌شود (نه اینترنت سیم‌کارت). چند سرور مستقل امتحان می‌شود تا اگر یکی فیلتر بود، نتیجه غلط نشود.</string>
     <string name="stop_percent">توقف (٪%1$d)</string>
+    <string name="k_netbios">نام کامپیوتر (NetBIOS)</string>
+    <string name="k_mdns">نام Bonjour (mDNS)</string>
+    <string name="k_upnp_name">نام دستگاه (UPnP)</string>
+    <string name="k_upnp_maker">سازنده / مدل</string>
+    <string name="k_upnp_type">نوع UPnP</string>
+    <string name="silent_device_hint">این دستگاه فقط به پینگ جواب می‌دهد: پورت بازی ندارد و نامش را هم اعلام نمی‌کند (NetBIOS / Bonjour / UPnP). معمولاً گوشیِ در حالت خواب، پریز هوشمند یا یک دستگاه IoT است. اندروید اجازه نمی‌دهد اپ‌ها MAC بقیه دستگاه‌ها را بخوانند، پس سازنده‌اش قابل نمایش نیست.</string>
 </resources>

@@ -161,6 +161,7 @@ object BrandGuess {
     fun kind(
         isSelf: Boolean, isGateway: Boolean, onvif: List<ProbeMatch>, http: List<HttpBanner>,
         rtsp: RtspBanner?, ports: Set<Int>, brand: String?, vendorModel: String? = null,
+        client: ClientInfo? = null, names: String = "",
     ): DeviceKind {
         if (isSelf) return DeviceKind.THIS_PHONE
         if (isGateway) return DeviceKind.ROUTER
@@ -172,12 +173,33 @@ object BrandGuess {
             val nvr = listOf("nvr", "dvr", "xvr", "hvr", "networkvideorecorder", "recorder", "ds-7", "ds-9").any { text.contains(it) }
             return if (nvr) DeviceKind.NVR else DeviceKind.CAMERA
         }
+        kindFromNames(client, names)?.let { return it }
         return when {
             9100 in ports || 631 in ports -> DeviceKind.PRINTER
             62078 in ports -> DeviceKind.PHONE
             8008 in ports || 8009 in ports || 7000 in ports -> DeviceKind.MEDIA
             3389 in ports || 445 in ports || 139 in ports || 22 in ports -> DeviceKind.COMPUTER
             else -> DeviceKind.UNKNOWN
+        }
+    }
+
+    private val PHONE_WORDS = listOf("iphone", "ipad", "android", "galaxy", "pixel", "redmi", "xiaomi", "poco", "huawei",
+        "honor", "oneplus", "oppo", "vivo", "realme", "nokia", "motorola", "moto-", "sm-a", "sm-s", "sm-g", "sm-n", "phone")
+    private val COMPUTER_WORDS = listOf("macbook", "imac", "mac-mini", "desktop-", "laptop", "-pc", "pc-", "notebook", "workstation", "thinkpad")
+    private val PRINTER_WORDS = listOf("printer", "laserjet", "deskjet", "officejet", "epson", "canon", "brother", "kyocera", "ricoh", "xerox")
+    private val MEDIA_WORDS = listOf("tv", "chromecast", "roku", "firetv", "shield", "kodi", "appletv", "apple-tv", "bravia", "webos", "tizen", "receiver", "speaker", "sonos")
+
+    /** Device kind from what the host calls itself (DHCP/mDNS/NetBIOS/UPnP names). */
+    fun kindFromNames(client: ClientInfo?, names: String): DeviceKind? {
+        val t = names.lowercase()
+        val upnp = client?.upnpType?.lowercase().orEmpty()
+        return when {
+            "internetgatewaydevice" in upnp || "wanconnection" in upnp -> DeviceKind.ROUTER
+            "mediarenderer" in upnp || "mediaserver" in upnp || MEDIA_WORDS.any { Regex("\\b$it").containsMatchIn(t) } -> DeviceKind.MEDIA
+            "printer" in upnp || PRINTER_WORDS.any { it in t } -> DeviceKind.PRINTER
+            PHONE_WORDS.any { it in t } -> DeviceKind.PHONE
+            COMPUTER_WORDS.any { it in t } || client?.netbiosName != null -> DeviceKind.COMPUTER
+            else -> null
         }
     }
 }

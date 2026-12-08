@@ -116,7 +116,9 @@ fun kindIcon(k: DeviceKind): ImageVector = when (k) {
 fun deviceTitle(d: LanDevice): String {
     // OEM firmwares often announce a meaningless ONVIF name ("Private", "NVT", "IPC"): a detected brand reads better.
     val name = d.onvifName?.takeUnless { d.brand != null && it.trim().lowercase() in GENERIC_ONVIF_NAMES }
-    return name ?: d.brand ?: d.onvifName ?: d.hostname?.substringBefore('.') ?: kindLabel(d.kind)
+    val own = d.client?.displayName ?: d.hostname?.substringBefore('.')
+    // Cameras read best by brand; phones, PCs and TVs by the name they give themselves.
+    return name ?: (if (d.isCameraLike) d.brand ?: own else own ?: d.brand) ?: d.onvifName ?: kindLabel(d.kind)
 }
 
 private val GENERIC_ONVIF_NAMES = setOf(
@@ -377,7 +379,11 @@ private fun DeviceCard(d: LanDevice, saved: Boolean, big: Boolean, onClick: () -
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    listOfNotNull(d.ip, if (big) d.vendor?.model ?: d.onvifHardware else kindLabel(d.kind)).joinToString(" · "),
+                    listOfNotNull(
+                        d.ip,
+                        if (big) d.vendor?.model ?: d.onvifHardware
+                        else listOfNotNull(kindLabel(d.kind), d.client?.upnpMaker ?: d.brand.takeIf { !d.isCameraLike }).distinct().joinToString(" "),
+                    ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 )
                 val tags = buildList {

@@ -268,4 +268,10 @@
     <string name="step_http">Internet servers (HTTP)</string>
     <string name="net_test_note">Measured over this Wi-Fi only (not mobile data). Several independent servers are tried, in case one is filtered.</string>
     <string name="stop_percent">Stop (%1$d%%)</string>
+    <string name="k_netbios">Computer name (NetBIOS)</string>
+    <string name="k_mdns">Bonjour name (mDNS)</string>
+    <string name="k_upnp_name">Device name (UPnP)</string>
+    <string name="k_upnp_maker">Maker / model</string>
+    <string name="k_upnp_type">UPnP type</string>
+    <string name="silent_device_hint">This device only answers ping: no open ports and it does not tell its name (NetBIOS / Bonjour / UPnP). Usually a phone in standby, a smart plug or another IoT device. Android does not let apps read MAC addresses of other devices, so its maker cannot be shown.</string>
 </resources>

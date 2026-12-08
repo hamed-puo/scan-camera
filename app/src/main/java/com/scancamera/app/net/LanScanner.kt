@@ -32,8 +32,10 @@ data class LanDevice(
     val isGateway: Boolean = false,
     /** Answer to a brand discovery protocol (SADP / DHIP / XM): MAC, model, serial, its own netmask. */
     val vendor: VendorInfo? = null,
+    /** NetBIOS / mDNS / UPnP self-description. */
+    val client: ClientInfo? = null,
 ) {
-    val mac get() = vendor?.mac
+    val mac get() = vendor?.mac ?: client?.mac
     val isCameraLike get() = kind == DeviceKind.CAMERA || kind == DeviceKind.NVR
     val onvifName get() = onvif.firstNotNullOfOrNull { it.name }
     val onvifHardware get() = onvif.firstNotNullOfOrNull { it.hardware }
@@ -48,11 +50,14 @@ data class LanDevice(
         rtsp = rtsp ?: old.rtsp,
         onvif = onvif.ifEmpty { old.onvif },
         vendor = vendor ?: old.vendor,
+        client = client?.merge(old.client) ?: old.client,
     ).reclassify()
 
     fun reclassify(): LanDevice {
-        val b = vendor?.brand ?: BrandGuess.brand(onvif, http, rtsp, openPorts, hostname)
-        val k = BrandGuess.kind(isSelf, isGateway, onvif, http, rtsp, openPorts, b, vendor?.model)
+        val names = listOfNotNull(hostname, client?.mdnsName, client?.netbiosName, client?.upnpName,
+            client?.upnpMaker, client?.upnpModel, client?.upnpServer).joinToString(" ")
+        val b = vendor?.brand ?: BrandGuess.brand(onvif, http, rtsp, openPorts, names.ifEmpty { null })
+        val k = BrandGuess.kind(isSelf, isGateway, onvif, http, rtsp, openPorts, b, vendor?.model, client, names)
         return copy(brand = b, kind = k)
     }
 }
@@ -172,6 +177,8 @@ class LanScanner(
             // Only addresses in our own subnet: TCP to another range would just time out.
             val inRange = hosts.toHashSet()
             val targets = synchronized(devices) { devices.values.filter { !it.isSelf && it.ip in inRange }.toList() }
+            // Names (NetBIOS / mDNS / UPnP) run alongside the banner grabbing below.
+            val names = async { runCatching { ClientId.discover(targets.map { it.ip }) }.getOrDefault(emptyMap()) }
             val idDone = AtomicInteger()
             coroutineScope {
                 targets.map { d ->
@@ -186,6 +193,10 @@ class LanScanner(
                         emit(ScanEvent.Progress(idDone.incrementAndGet(), targets.size))
                     }
                 }.awaitAll()
+            }
+            for ((ip, c) in names.await()) {
+                val cur = synchronized(devices) { devices[ip] } ?: continue
+                put(cur.copy(client = c.merge(cur.client)))
             }
             emit(ScanEvent.Phase(ScanPhase.DONE))
         }

@@ -115,7 +115,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     val onvif = MutableStateFlow<OnvifUi?>(null)
-    val creds = CredentialStore(app)
+    /** Logins are remembered per network (router BSSID, or Wi-Fi name + gateway), never across sites. */
+    val creds = CredentialStore(app) {
+        net.value?.let { CredentialStore.keysFor(it.bssid, it.ssid, it.gateway) } ?: emptyList()
+    }
 
     private var scanJob: Job? = null
     private var client: OnvifClient? = null

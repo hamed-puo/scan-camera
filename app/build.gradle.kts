@@ -11,6 +11,8 @@ android {
     defaultConfig {
         applicationId = "com.scancamera.app"
         minSdk = 26
+        // libVLC ships native code; real phones only (keeps the APK size reasonable).
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
@@ -35,6 +37,9 @@ kotlin {
     jvmToolchain(17)
 }
 
+// Store native libs compressed in the APK (libVLC is ~40 MB per ABI uncompressed).
+android.packaging.jniLibs.useLegacyPackaging = true
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.09.00")
     implementation(composeBom)
@@ -52,6 +57,8 @@ dependencies {
     val media3 = "1.8.0"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-rtsp:$media3")
+    // Fallback player for cameras Media3 cannot parse (e.g. SDP without sprop-parameter-sets).
+    implementation("org.videolan.android:libvlc-all:3.7.8")
 
     testImplementation("junit:junit:4.13.2")
 }

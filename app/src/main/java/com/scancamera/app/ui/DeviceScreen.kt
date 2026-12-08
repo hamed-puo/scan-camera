@@ -308,8 +308,20 @@ private fun Expandable(title: String, initiallyOpen: Boolean = false, content: @
 @Composable
 private fun TechDetails(d: LanDevice) {
     KV(stringResource(R.string.k_ip), d.ip, mono = true)
+    if (d.openPorts.isEmpty() && d.client == null && d.vendor == null && d.onvif.isEmpty() && d.hostname == null && !d.isSelf) {
+        Text(stringResource(R.string.silent_device_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     KV(stringResource(R.string.k_hostname), d.hostname, mono = true)
     KV(stringResource(R.string.k_brand), d.brand)
+    d.client?.let { c ->
+        KV(stringResource(R.string.k_netbios), listOfNotNull(c.netbiosName, c.workgroup?.let { "($it)" }).joinToString(" "), mono = true)
+        KV(stringResource(R.string.k_mdns), c.mdnsName, mono = true)
+        KV(stringResource(R.string.k_upnp_name), c.upnpName)
+        KV(stringResource(R.string.k_upnp_maker), listOfNotNull(c.upnpMaker, c.upnpModel).joinToString(" · "))
+        KV(stringResource(R.string.k_upnp_type), c.upnpType, mono = true)
+        KV("Server", c.upnpServer, mono = true)
+        if (d.vendor?.mac == null) KV(stringResource(R.string.k_mac), c.mac, mono = true)
+    }
     d.vendor?.let { v ->
         KV(stringResource(R.string.k_model), v.model, mono = true)
         KV(stringResource(R.string.k_mac), v.mac, mono = true)
