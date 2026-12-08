@@ -130,6 +130,7 @@ private enum class HomeTab(val label: Int, val icon: ImageVector) {
     CAMERAS(R.string.nav_cameras, Icons.Default.Videocam),
     DEVICES(R.string.nav_devices, Icons.Default.Devices),
     NETWORK(R.string.nav_network, Icons.Default.Wifi),
+    WAN(R.string.nav_wan, Icons.Default.Public),
 }
 
 @Composable
@@ -192,7 +193,7 @@ fun HomeScreen(
                     val count = when (t) {
                         HomeTab.CAMERAS -> cameras.size
                         HomeTab.DEVICES -> scan.devices.size
-                        HomeTab.NETWORK -> 0
+                        HomeTab.NETWORK, HomeTab.WAN -> 0
                     }
                     NavigationBarItem(
                         selected = tabIdx == i,
@@ -206,7 +207,9 @@ fun HomeScreen(
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
-            if (tab == HomeTab.NETWORK) {
+            if (tab == HomeTab.WAN) {
+                WanTab(vm, net)
+            } else if (tab == HomeTab.NETWORK) {
                 NetworkTab(vm, net, hasLocationPermission, onRequestPermission)
             } else {
                 val list = if (tab == HomeTab.CAMERAS) cameras else others
@@ -432,8 +435,12 @@ private fun NetworkTab(vm: AppViewModel, n: WifiNetworkInfo?, hasPerm: Boolean, 
             KV(stringResource(R.string.k_band), listOfNotNull(n.band, n.channel?.let { "ch $it" }, n.frequencyMhz?.let { "$it MHz" }).joinToString(" · "), mono = true)
             KV(stringResource(R.string.k_standard), n.wifiStandard)
             KV(stringResource(R.string.k_link_speed), n.linkSpeedMbps?.let { "$it Mbps" }, mono = true)
+            if (n.txMbps != null || n.rxMbps != null) KV(stringResource(R.string.k_link_txrx), "${n.txMbps ?: "?"} / ${n.rxMbps ?: "?"} Mbps", mono = true)
+            KV(stringResource(R.string.k_max_link), n.maxMbps?.let { "$it Mbps" }, mono = true)
+            KV(stringResource(R.string.k_security), n.security)
             if (!hasPerm) TextButton(onRequestPermission) { Text(stringResource(R.string.grant_location)) }
         }
+        if (n != null && n.gateway != null) RouterCard(vm, n)
         if (n != null) SectionCard(stringResource(R.string.ip_settings), icon = Icons.Default.Settings) {
             KV(stringResource(R.string.k_phone_ip), n.ip, mono = true)
             KV(stringResource(R.string.k_subnet), n.networkAddress, mono = true)
@@ -443,6 +450,10 @@ private fun NetworkTab(vm: AppViewModel, n: WifiNetworkInfo?, hasPerm: Boolean, 
             KV(stringResource(R.string.k_dns), n.dns.joinToString(", "), mono = true)
             KV(stringResource(R.string.k_dhcp_server), n.dhcpServer, mono = true)
             KV(stringResource(R.string.k_domain), n.domain, mono = true)
+            KV(stringResource(R.string.k_lease), n.leaseSec?.let { if (it >= 3600) "${it / 3600} h" else "${it / 60} min" }, mono = true)
+            KV(stringResource(R.string.k_private_dns), n.privateDns, mono = true)
+            KV(stringResource(R.string.k_mtu), n.mtu?.toString(), mono = true)
+            if (n.vpnActive) KV(stringResource(R.string.k_vpn), stringResource(R.string.vpn_on))
             KV(stringResource(R.string.k_interface), n.interfaceName, mono = true)
             TextButton(vm::refreshNetwork) { Text(stringResource(R.string.refresh)) }
         }

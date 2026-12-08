@@ -185,7 +185,7 @@ object BrandGuess {
 
     private val PHONE_WORDS = listOf("iphone", "ipad", "android", "galaxy", "pixel", "redmi", "xiaomi", "poco", "huawei",
         "honor", "oneplus", "oppo", "vivo", "realme", "nokia", "motorola", "moto-", "sm-a", "sm-s", "sm-g", "sm-n", "phone")
-    private val COMPUTER_WORDS = listOf("macbook", "imac", "mac-mini", "desktop-", "laptop", "-pc", "pc-", "notebook", "workstation", "thinkpad")
+    private val COMPUTER_WORDS = listOf("macbook", "imac", "mac-mini", "mac mini", "macmini", "macpro", "mac studio", "windows", "ubuntu", "debian", "raspberry", "desktop-", "laptop", "-pc", "pc-", "notebook", "workstation", "thinkpad")
     private val PRINTER_WORDS = listOf("printer", "laserjet", "deskjet", "officejet", "epson", "canon", "brother", "kyocera", "ricoh", "xerox")
     private val MEDIA_WORDS = listOf("tv", "chromecast", "roku", "firetv", "shield", "kodi", "appletv", "apple-tv", "bravia", "webos", "tizen", "receiver", "speaker", "sonos")
 
@@ -193,7 +193,11 @@ object BrandGuess {
     fun kindFromNames(client: ClientInfo?, names: String): DeviceKind? {
         val t = names.lowercase()
         val upnp = client?.upnpType?.lowercase().orEmpty()
+        val svc = client?.services.orEmpty()
         return when {
+            "googlecast" in svc || "airplay" in svc && "companion-link" !in svc || "amzn-wplay" in svc || "androidtvremote2" in svc -> DeviceKind.MEDIA
+            "ipp" in svc || "printer" in svc || "pdl-datastream" in svc -> DeviceKind.PRINTER
+            "apple-mobdev2" in svc || "companion-link" in svc && Regex("iphone|ipad", RegexOption.IGNORE_CASE).containsMatchIn(t) -> DeviceKind.PHONE
             "internetgatewaydevice" in upnp || "wanconnection" in upnp -> DeviceKind.ROUTER
             "mediarenderer" in upnp || "mediaserver" in upnp || MEDIA_WORDS.any { Regex("\\b$it").containsMatchIn(t) } -> DeviceKind.MEDIA
             "printer" in upnp || PRINTER_WORDS.any { it in t } -> DeviceKind.PRINTER

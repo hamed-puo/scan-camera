@@ -54,8 +54,7 @@ data class LanDevice(
     ).reclassify()
 
     fun reclassify(): LanDevice {
-        val names = listOfNotNull(hostname, client?.mdnsName, client?.netbiosName, client?.upnpName,
-            client?.upnpMaker, client?.upnpModel, client?.upnpServer).joinToString(" ")
+        val names = listOfNotNull(hostname, client?.allNames).joinToString(" ")
         val b = vendor?.brand ?: BrandGuess.brand(onvif, http, rtsp, openPorts, names.ifEmpty { null })
         val k = BrandGuess.kind(isSelf, isGateway, onvif, http, rtsp, openPorts, b, vendor?.model, client, names)
         return copy(brand = b, kind = k)
@@ -178,7 +177,7 @@ class LanScanner(
             val inRange = hosts.toHashSet()
             val targets = synchronized(devices) { devices.values.filter { !it.isSelf && it.ip in inRange }.toList() }
             // Names (NetBIOS / mDNS / UPnP) run alongside the banner grabbing below.
-            val names = async { runCatching { ClientId.discover(targets.map { it.ip }) }.getOrDefault(emptyMap()) }
+            val names = async { runCatching { ClientId.discover(targets.map { it.ip }, gateway) }.getOrDefault(emptyMap()) }
             val idDone = AtomicInteger()
             coroutineScope {
                 targets.map { d ->

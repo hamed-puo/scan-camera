@@ -316,6 +316,10 @@ private fun TechDetails(d: LanDevice) {
     d.client?.let { c ->
         KV(stringResource(R.string.k_netbios), listOfNotNull(c.netbiosName, c.workgroup?.let { "($it)" }).joinToString(" "), mono = true)
         KV(stringResource(R.string.k_mdns), c.mdnsName, mono = true)
+        KV(stringResource(R.string.k_router_name), c.dnsName, mono = true)
+        KV(stringResource(R.string.k_bonjour_name), c.serviceName)
+        if (d.vendor?.model == null) KV(stringResource(R.string.k_model), c.model, mono = true)
+        KV(stringResource(R.string.k_services), c.services.sorted().joinToString(", ").ifEmpty { null }, mono = true)
         KV(stringResource(R.string.k_upnp_name), c.upnpName)
         KV(stringResource(R.string.k_upnp_maker), listOfNotNull(c.upnpMaker, c.upnpModel).joinToString(" · "))
         KV(stringResource(R.string.k_upnp_type), c.upnpType, mono = true)

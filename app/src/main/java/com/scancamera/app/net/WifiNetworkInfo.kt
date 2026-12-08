@@ -25,6 +25,15 @@ data class WifiNetworkInfo(
     val dhcpServer: String?,
     val domain: String?,
     val hasInternet: Boolean,
+    val security: String? = null,
+    val txMbps: Int? = null,
+    val rxMbps: Int? = null,
+    val maxMbps: Int? = null,
+    val mtu: Int? = null,
+    /** Android "Private DNS" (DNS-over-TLS) host, or "auto" when opportunistic. */
+    val privateDns: String? = null,
+    val vpnActive: Boolean = false,
+    val leaseSec: Int? = null,
 ) {
     val subnetMask get() = prefix?.let { Ipv4.prefixToMask(it) }
     val broadcast get() = if (ip != null && prefix != null) Ipv4.broadcastAddress(ip, prefix) else null
@@ -82,6 +91,18 @@ object WifiInfoReader {
             dhcpServer = dhcpServer,
             domain = lp?.domains,
             hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+            security = if (Build.VERSION.SDK_INT >= 31 && wi != null) when (wi.currentSecurityType) {
+                0 -> "Open"; 1 -> "WEP"; 2 -> "WPA/WPA2-Personal"; 3 -> "WPA/WPA2-Enterprise"; 4 -> "WPA3-Personal (SAE)"
+                5, 9 -> "WPA3-Enterprise"; 6 -> "Enhanced Open (OWE)"; 7, 8 -> "WAPI"; 11, 12 -> "Passpoint"; 13 -> "DPP"
+                else -> null
+            } else null,
+            txMbps = if (Build.VERSION.SDK_INT >= 29) wi?.txLinkSpeedMbps?.takeIf { it > 0 } else null,
+            rxMbps = if (Build.VERSION.SDK_INT >= 29) wi?.rxLinkSpeedMbps?.takeIf { it > 0 } else null,
+            maxMbps = if (Build.VERSION.SDK_INT >= 30) wi?.maxSupportedTxLinkSpeedMbps?.takeIf { it > 0 } else null,
+            mtu = if (Build.VERSION.SDK_INT >= 29) lp?.mtu?.takeIf { it > 0 } else null,
+            privateDns = if (lp?.isPrivateDnsActive == true) lp.privateDnsServerName ?: "auto" else null,
+            vpnActive = cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true },
+            leaseSec = runCatching { wm.dhcpInfo?.leaseDuration?.takeIf { it > 0 } }.getOrNull(),
         )
     }
 

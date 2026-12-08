@@ -99,6 +99,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     data class NetTestUi(val running: Boolean = false, val report: com.scancamera.app.net.InternetReport? = null)
     val netTest = MutableStateFlow(NetTestUi())
 
+    data class RouterUi(val loading: Boolean = false, val info: com.scancamera.app.net.RouterInfo? = null, val gateway: String? = null)
+    val router = MutableStateFlow(RouterUi())
+
+    fun loadRouter(force: Boolean = false) {
+        val n = net.value ?: return
+        val gw = n.gateway ?: return
+        val cur = router.value
+        if (cur.loading || (!force && cur.gateway == gw && cur.info != null)) return
+        router.value = RouterUi(loading = true, info = cur.info.takeIf { cur.gateway == gw }, gateway = gw)
+        viewModelScope.launch(Dispatchers.IO) {
+            val info = runCatching { com.scancamera.app.net.RouterInfoReader.read(gw, n.network) }.getOrNull()
+            router.value = RouterUi(false, info, gw)
+        }
+    }
+
+    data class WanUi(val loading: Boolean = false, val info: com.scancamera.app.net.WanInfo? = null, val simOperator: String? = null)
+    val wan = MutableStateFlow(WanUi())
+
+    fun loadWan(force: Boolean = false) {
+        if (wan.value.loading || (!force && wan.value.info != null)) return
+        refreshNetwork()
+        val n = net.value
+        val tm = ctx.getSystemService(android.telephony.TelephonyManager::class.java)
+        val sim = runCatching {
+            listOfNotNull(tm?.networkOperatorName?.ifBlank { null }, tm?.simOperatorName?.ifBlank { null }).distinct().joinToString(" / ").ifEmpty { null }
+        }.getOrNull()
+        wan.value = WanUi(loading = true, info = wan.value.info, simOperator = sim)
+        viewModelScope.launch(Dispatchers.IO) {
+            // The router's own WAN address (UPnP) tells whether port forwarding can work.
+            val gw = n?.gateway
+            var r = router.value.info.takeIf { router.value.gateway == gw }
+            if (r == null && gw != null) {
+                r = runCatching { com.scancamera.app.net.RouterInfoReader.read(gw, n.network) }.getOrNull()
+                router.value = RouterUi(false, r, gw)
+            }
+            val info = runCatching { com.scancamera.app.net.WanInfoReader.read(n?.network, r?.wanIp, n?.vpnActive == true) }.getOrNull()
+            wan.value = WanUi(false, info, sim)
+        }
+    }
+
     fun runInternetTest() {
         if (netTest.value.running) return
         refreshNetwork()
